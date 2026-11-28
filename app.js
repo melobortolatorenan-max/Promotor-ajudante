@@ -417,6 +417,11 @@ document.addEventListener('error', (e) => {
     let planoLoja = null;
     let ultimoRegistro = null;
     let superiores = [];
+    // Erros de gravação (ex.: permissão) chegam aqui, já que as gravações não são mais esperadas
+    window.addEventListener('unhandledrejection', (e) => {
+        if (e.reason && e.reason.code) erroDb(e.reason);
+        else console.error('erro assíncrono:', e.reason);
+    });
     let solicitacoes = [];       // solicitações de aprovação deste promotor
     let convitesRecebidos = [];   // convites de agências para este promotor         // superiores cadastrados (recebem o relatório semanal)
     let supEdit = null;          // null = lista; 'novo' ou id = formulário
@@ -477,7 +482,7 @@ document.addEventListener('error', (e) => {
         try {
             const snap = await getDoc(ref);
             if (!snap.exists()) {
-                await setDoc(ref, { codigo: cod, nome: null, setor: null, marcaNome: null, criadoPor: uid, criadoEm: serverTimestamp() });
+                setDoc(ref, { codigo: cod, nome: null, setor: null, marcaNome: null, criadoPor: uid, criadoEm: serverTimestamp() });
             }
             base = snap.exists() ? snap.data() : null;
         } catch (e) {
@@ -569,9 +574,9 @@ document.addEventListener('error', (e) => {
             try {
                 const s = await getDoc(ref);
                 if (!s.exists() || !s.data().nome) {
-                    await setDoc(ref, { codigo: cod, nome: dados.nome, setor: dados.setor || null, marcaNome: dados.marcaNome || null, criadoPor: uid, criadoEm: serverTimestamp(), definidoPor: uid, definidoEm: serverTimestamp() }, { merge: true });
+                    setDoc(ref, { codigo: cod, nome: dados.nome, setor: dados.setor || null, marcaNome: dados.marcaNome || null, criadoPor: uid, criadoEm: serverTimestamp(), definidoPor: uid, definidoEm: serverTimestamp() }, { merge: true });
                 } else if (!s.data().marcaNome && dados.marcaNome) {
-                    await setDoc(ref, { marcaNome: dados.marcaNome }, { merge: true });
+                    setDoc(ref, { marcaNome: dados.marcaNome }, { merge: true });
                 }
             } catch (e2) { console.error('registro do código falhou:', e2); }
         }
@@ -761,7 +766,7 @@ document.addEventListener('error', (e) => {
             return;
         }
         try {
-            await addDoc(collection(db, 'users', uid, 'visitas'), {
+            addDoc(collection(db, 'users', uid, 'visitas'), {
                 lojaId: l.id, lojaNome: l.nome, data: isoLocal(ag),
                 hora: `${String(ag.getHours()).padStart(2, '0')}:${String(ag.getMinutes()).padStart(2, '0')}`,
                 semVisita: true, motivo, criadoEm: serverTimestamp(),
@@ -1175,7 +1180,7 @@ document.addEventListener('error', (e) => {
         if (!arq || !planoLoja) return;
         try {
             const dataUrl = await imagemComprimida(arq, 1000, 0.7);
-            await addDoc(collection(db, 'users', uid, 'planogramas'), { lojaId: planoLoja, dataUrl, criadoEm: serverTimestamp() });
+            addDoc(collection(db, 'users', uid, 'planogramas'), { lojaId: planoLoja, dataUrl, criadoEm: serverTimestamp() });
             $('#plan-file').value = '';
             planogramaCarregarFotos();
         } catch (e) { erroDb(e); }
@@ -1363,7 +1368,7 @@ document.addEventListener('error', (e) => {
     async function sincronizarVinculo(email, marcasEscolhidas) {
         const id = String(email).trim().toLowerCase();
         const nome = (perfilAcesso && perfilAcesso.nome) || (userInfo && userInfo.displayName) || (userInfo && userInfo.email) || 'Promotor';
-        await setDoc(doc(db, 'vinculos', id, 'promotores', uid), { nome, marcas: marcasEscolhidas, atualizadoEm: serverTimestamp() }, { merge: true });
+        setDoc(doc(db, 'vinculos', id, 'promotores', uid), { nome, marcas: marcasEscolhidas, atualizadoEm: serverTimestamp() }, { merge: true });
     }
     function relatorioSalvar() {
         const dia = Number($('#rel-dia').value), hora = Number($('#rel-hora').value);
@@ -1474,14 +1479,14 @@ document.addEventListener('error', (e) => {
     const temAprovador = () => aprovadoresDoPromotor().length > 0;
     const solicitacaoPendente = (lojaId, tipo) => solicitacoes.some(s => s.status === 'pendente' && s.lojaId === lojaId && (!tipo || s.tipo === tipo));
     async function pedirAprovacao(tipo, lojaId, lojaNome, payload) {
-        const ref = await addDoc(collection(db, 'solicitacoes'), {
+        const ref = addDoc(collection(db, 'solicitacoes'), {
             tipo, lojaId, lojaNome, payload,
             promotorUid: uid, promotorNome: (userInfo && userInfo.displayName) || '',
             aprovadores: aprovadoresDoPromotor(), status: 'pendente', applied: false,
             criadoEm: serverTimestamp(),
         });
         toast('Enviado para aprovação da agência.');
-        notificarAprovadores(ref.id);
+        ref.then(r => notificarAprovadores(r.id)).catch(() => {});
     }
     async function notificarAprovadores(id) {
         try {
@@ -1499,19 +1504,19 @@ document.addEventListener('error', (e) => {
                 const pl = s.payload || {};
                 if (s.status === 'aprovada') {
                     if (s.tipo === 'sem_visita') {
-                        await addDoc(collection(db, 'users', uid, 'visitas'), { lojaId: s.lojaId, lojaNome: s.lojaNome, data: pl.data, hora: pl.hora, semVisita: true, motivo: pl.motivo, criadoEm: serverTimestamp() });
+                        addDoc(collection(db, 'users', uid, 'visitas'), { lojaId: s.lojaId, lojaNome: s.lojaNome, data: pl.data, hora: pl.hora, semVisita: true, motivo: pl.motivo, criadoEm: serverTimestamp() });
                     } else if (s.tipo === 'adiar') {
-                        await addDoc(collection(db, 'users', uid, 'visitas'), { lojaId: s.lojaId, lojaNome: s.lojaNome, data: pl.de, hora: '', semVisita: true, motivo: 'Visita adiada para ' + fmtBR(pl.para), adiadaPara: pl.para, criadoEm: serverTimestamp() });
-                        await addDoc(collection(db, 'users', uid, 'visitas'), { lojaId: s.lojaId, lojaNome: s.lojaNome, data: pl.para, hora: '', semVisita: false, extra: true, adiadaDe: pl.de, criadoEm: serverTimestamp() });
+                        addDoc(collection(db, 'users', uid, 'visitas'), { lojaId: s.lojaId, lojaNome: s.lojaNome, data: pl.de, hora: '', semVisita: true, motivo: 'Visita adiada para ' + fmtBR(pl.para), adiadaPara: pl.para, criadoEm: serverTimestamp() });
+                        addDoc(collection(db, 'users', uid, 'visitas'), { lojaId: s.lojaId, lojaNome: s.lojaNome, data: pl.para, hora: '', semVisita: false, extra: true, adiadaDe: pl.de, criadoEm: serverTimestamp() });
                     } else if (s.tipo === 'dias') {
                         const l = lojas.find(x => x.id === s.lojaId);
-                        if (l) await updateDoc(doc(colLojas(), l.id), { diasVisita: pl.dias, diaVisita: null });
+                        if (l) updateDoc(doc(colLojas(), l.id), { diasVisita: pl.dias, diaVisita: null });
                     }
                     toast('Aprovado pela agência: ' + (s.lojaNome || ''));
                 } else if (s.status === 'recusada') {
                     toast('Recusado pela agência: ' + (s.lojaNome || ''));
                 }
-                await updateDoc(doc(db, 'solicitacoes', s.id), { applied: true });
+                updateDoc(doc(db, 'solicitacoes', s.id), { applied: true });
             } catch (e) { console.error('solicitação:', e); }
             finally { solicitacoesAplicando.delete(s.id); }
         }
@@ -1548,11 +1553,11 @@ document.addEventListener('error', (e) => {
         try {
             if (status === 'aceito') {
                 // o promotor cria o vínculo com o e-mail da agência, e a agência passa a vê-lo
-                await setDoc(doc(db, 'vinculos', c.agenciaEmail.toLowerCase(), 'promotores', uid),
+                setDoc(doc(db, 'vinculos', c.agenciaEmail.toLowerCase(), 'promotores', uid),
                     { nome: nomeDoPromotor(), marcas: marcasUnicas(), atualizadoEm: serverTimestamp() }, { merge: true });
             }
-            await updateDoc(doc(db, 'convites', emailProm, 'pedidos', agenciaUid), { status, respondidoEm: serverTimestamp() });
-            await updateDoc(doc(db, 'agencias', agenciaUid, 'convites', emailProm), { status, respondidoEm: serverTimestamp() }).catch(() => {});
+            updateDoc(doc(db, 'convites', emailProm, 'pedidos', agenciaUid), { status, respondidoEm: serverTimestamp() });
+            updateDoc(doc(db, 'agencias', agenciaUid, 'convites', emailProm), { status, respondidoEm: serverTimestamp() }).catch(() => {});
             toast(status === 'aceito' ? 'Convite aceito. A agência já pode ver você.' : 'Convite recusado.');
         } catch (e) { console.error(e); toast('Não consegui responder ao convite.'); }
     }
@@ -2044,8 +2049,8 @@ document.addEventListener('error', (e) => {
         const hoje = isoLocal(new Date()), agora = new Date();
         const hora = `${String(agora.getHours()).padStart(2, '0')}:${String(agora.getMinutes()).padStart(2, '0')}`;
         try {
-            await addDoc(collection(db, 'users', uid, 'visitas'), { lojaId: l.id, lojaNome: l.nome, data: hoje, hora, semVisita: true, motivo: 'Visita adiada para ' + fmtBR(dia), adiadaPara: dia, criadoEm: serverTimestamp() });
-            await addDoc(collection(db, 'users', uid, 'visitas'), { lojaId: l.id, lojaNome: l.nome, data: dia, hora: '', semVisita: false, extra: true, adiadaDe: hoje, criadoEm: serverTimestamp() });
+            addDoc(collection(db, 'users', uid, 'visitas'), { lojaId: l.id, lojaNome: l.nome, data: hoje, hora, semVisita: true, motivo: 'Visita adiada para ' + fmtBR(dia), adiadaPara: dia, criadoEm: serverTimestamp() });
+            addDoc(collection(db, 'users', uid, 'visitas'), { lojaId: l.id, lojaNome: l.nome, data: dia, hora: '', semVisita: false, extra: true, adiadaDe: hoje, criadoEm: serverTimestamp() });
             adiarFechar();
             toast('Visita adiada para ' + fmtBR(dia) + '.');
         } catch (e) { erroDb(e); }
