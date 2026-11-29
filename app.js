@@ -2183,7 +2183,9 @@ document.addEventListener('error', (e) => {
             const dias = diasAte(fim);
             if (dias >= 0 && dias <= 7) aviso = `<div class="card-app p-3 mb-3 text-[11px] text-amber-500 font-bold">Seu teste grátis termina em ${dias} ${dias === 1 ? 'dia' : 'dias'}. Escolha seu plano em Configurações.</div>`;
         }
-        return aviso + contador + htmlChipsMarca() + htmlHomeBase();
+        const nomesDia = ['Domingo', 'Segunda-feira', 'Terça-feira', 'Quarta-feira', 'Quinta-feira', 'Sexta-feira', 'Sábado'];
+        const canto = `<div class="text-right text-[10px] font-black uppercase text-amber-500 mb-1">${nomesDia[new Date().getDay()]}</div>`;
+        return canto + aviso + contador + htmlChipsMarca() + htmlHomeBase();
     }
     function htmlHomeBase() {
         const alertas = produtos.filter(p => diasAte(p.data) <= 5 && (!filtroMarcaHome || marcaDoProduto(p) === filtroMarcaHome))
@@ -2585,7 +2587,18 @@ ${(!l.endereco || enderecoEditando === l.id) ? `
 
     /* ---- Configurações em grupos: Minha conta, Informativos e lojas, Superiores, Preferências ---- */
     let contaSub = null;
+    const AJUDA_CONTA = {
+        menu: 'Aqui ficam as opções do seu app. Toque em um grupo para abrir. Use a seta de voltar para retornar.',
+        conta: 'Aqui você vê o seu nome, o seu plano, o resumo do seu dia e a rota de hoje.',
+        info: 'Aqui ficam os relatórios de vencidos, a planilha, o PDF e o desenho das lojas.',
+        sup: 'Aqui você vê quem recebe o seu relatório da semana e pode enviar ou configurar.',
+        pref: 'Aqui você muda o tamanho do texto, as notificações e outras opções. Também tem termos e sair da conta.',
+    };
     function htmlConta() {
+        const ajudaBtn = `<div class="flex justify-end mb-1"><button data-act="ajudaPagina" data-p="${contaSub || 'menu'}" class="w-8 h-8 rounded-full border border-amber-500 text-amber-500 text-sm font-black">?</button></div>`;
+        return ajudaBtn + htmlContaBase();
+    }
+    function htmlContaBase() {
         const voltar = `<button data-act="contaSub" data-sub="" class="text-amber-500 text-[11px] font-black uppercase mb-3">← Configurações</button>`;
         const menu = (sub, titulo, desc) => `<button data-act="contaSub" data-sub="${sub}" class="card-app w-full p-4 mb-3 flex items-center justify-between text-left"><div><div class="text-white font-black italic uppercase text-sm">${titulo}</div><div class="text-gray-500 text-[11px] mt-1">${desc}</div></div><i data-lucide="chevron-right" class="w-5 h-5 text-amber-500"></i></button>`;
         if (contaSub === 'conta') return `${voltar}
@@ -2616,7 +2629,8 @@ ${(!l.endereco || enderecoEditando === l.id) ? `
             ${menu('conta', 'Minha conta', 'Nome, plano, resumo do dia e rota')}
             ${menu('info', 'Informativos e lojas', 'Vencidos, planilha, PDF e planograma')}
             ${menu('sup', 'Superiores e relatório', 'Quem recebe o relatório semanal')}
-            ${menu('pref', 'Preferências e ajuda', 'Notificações, texto, avaliação e conta')}`;
+            ${menu('pref', 'Preferências e ajuda', 'Notificações, texto, avaliação e conta')}
+            <button data-act="novidades" class="card-app w-full p-4 mb-3 flex items-center justify-between text-left"><div><div class="text-white font-black italic uppercase text-sm">Novidades</div><div class="text-gray-500 text-[11px] mt-1">Veja as últimas atualizações do app</div></div><i data-lucide="chevron-right" class="w-5 h-5 text-amber-500"></i></button>`;
     }
 
     function htmlContaCompleta() {
@@ -2745,7 +2759,9 @@ ${(!l.endereco || enderecoEditando === l.id) ? `
         novoVencido: () => ir('v', { de: view.tab === 'r' ? 'r' : 'h' }),
         novoProdutoTopo: () => ir('p', { preLoja: '', preMarca: '', origem: null, origemMarca: null }),
         filtroMarca: (d) => { filtroMarcaHome = d.marca || ''; desenhar(); },
-        vozRota: () => vozRota(), exportarPdf: () => exportarPdf(), pdvLojaConfirmar: () => pdvLojaConfirmar(), pdvLojaCancelar: () => pdvLojaCancelar(), contaSub: (d) => { contaSub = d.sub || null; desenhar(); }, compactoAlternar: () => compactoAlternar(), semVisitaEscolha: (d) => semVisitaEscolha(d.id), semVisitaEscolhaFechar: () => semVisitaEscolhaFechar(), adiarAbrir: (d) => { semVisitaEscolhaFechar(); adiarAbrir(d.id); }, adiarEscolher: (d) => adiarEscolher(d.dia), adiarFechar: () => adiarFechar(), relatorioEnviarAgora: () => relatorioEnviarAgora(),
+        vozRota: () => vozRota(), exportarPdf: () => exportarPdf(), pdvLojaConfirmar: () => pdvLojaConfirmar(), pdvLojaCancelar: () => pdvLojaCancelar(), contaSub: (d) => { contaSub = d.sub || null; desenhar(); },
+        ajudaPagina: (d) => aviso(AJUDA_CONTA[d.p] || AJUDA_CONTA.menu, { titulo: 'Como funciona' }),
+        novidades: () => aviso('<b>Novidades</b><br>• Aprovação da agência para sem visita, adiar e dias de visita.<br>• Relatório semanal e informativos para baixar.<br>• Configurações em grupos, com Bloco de notas e Códigos.<br>• Foto PDV: a visita só é registrada depois da foto.<br>• Caixas de aviso no estilo do app.', { titulo: 'Novidades' }), compactoAlternar: () => compactoAlternar(), semVisitaEscolha: (d) => semVisitaEscolha(d.id), semVisitaEscolhaFechar: () => semVisitaEscolhaFechar(), adiarAbrir: (d) => { semVisitaEscolhaFechar(); adiarAbrir(d.id); }, adiarEscolher: (d) => adiarEscolher(d.dia), adiarFechar: () => adiarFechar(), relatorioEnviarAgora: () => relatorioEnviarAgora(),
         cadTipo: (d) => { const s = capturarFormCadastro(); scanPendente = s; marcaPendente = s.marcaNome || null; ir(d.tipo, { preLoja: s.lojaId || '' }); setTimeout(aplicarScanPendente, 0); },
         abrirRelVenc: () => ir('r'),
         voltarVenc: () => (view.venc || view.de === 'r') ? ir('r') : ir('h'),
