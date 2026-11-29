@@ -304,7 +304,9 @@ document.addEventListener('error', (e) => {
         } catch (e) { console.warn('foto PDV:', e); aviso('Não consegui usar essa foto. Tente de novo.', { soConfirmar: true }); }
     }
     // Relatório em PDF: abre a versão para imprimir; no celular, escolha "Salvar como PDF"
+    function registrarExport() { localStorage.setItem('ultimo_relatorio', new Date().toISOString()); }
     function exportarPdf() {
+        registrarExport();
         const mes = isoLocal(new Date()).slice(0, 7);
         const itens = vencidos.filter(v => (v.dataRetirada || '').startsWith(mes));
         const nomeLoja = id => (lojas.find(l => l.id === id) || {}).nome || 'Loja';
@@ -661,6 +663,7 @@ document.addEventListener('error', (e) => {
     }
     // Exporta lojas, produtos e vencidos em planilha (abre no Excel)
     function exportarCsv() {
+        registrarExport();
         const cel = (v) => { const t = String(v ?? '').replace(/"/g, '""'); return /[";\r\n]/.test(t) ? `"${t}"` : t; };
         const nomeLoja = (id) => (lojas.find(l => l.id === id) || {}).nome || '';
         const nomeMarca = (lojaId, marcaId) => { const l = lojas.find(x => x.id === lojaId); const m = l && (l.marcas || []).find(x => x.id === marcaId); return m ? m.nome : 'Sem marca'; };
@@ -1032,6 +1035,23 @@ document.addEventListener('error', (e) => {
         }
         return `<svg viewBox="-4 -4 103 104" xmlns="http://www.w3.org/2000/svg" class="w-full"><g fill="#000">${rects}</g><text x="51" y="95" text-anchor="middle" font-size="9" font-family="monospace" fill="#000">${c}</text></svg>`;
     }
+    function exportarCodigosCsv() {
+        registrarExport();
+        const cel = (v) => { const t = String(v ?? '').replace(/"/g, '""'); return /[";\r\n]/.test(t) ? `"${t}"` : t; };
+        const nomeLoja = (id) => (lojas.find(l => l.id === id) || {}).nome || '';
+        const vistos = new Set();
+        const linhas = [['Codigo de barras', 'Produto', 'Loja', 'Setor']];
+        produtos.filter(p => p.codigo).forEach(p => {
+            if (vistos.has(p.codigo)) return; vistos.add(p.codigo);
+            linhas.push([p.codigo, p.nome, nomeLoja(p.lojaId), p.setor || '']);
+        });
+        const csv = '\uFEFF' + linhas.map(r => r.map(cel).join(';')).join('\r\n');
+        const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+        const link = document.createElement('a');
+        link.href = url; link.download = 'Codigos de barras ' + isoLocal(new Date()) + '.csv';
+        document.body.appendChild(link); link.click(); link.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+    }
     function htmlCodigos() {
         // um código por linha (sem repetir)
         const porCodigo = new Map();
@@ -1055,7 +1075,7 @@ document.addEventListener('error', (e) => {
             }
             html += `<tr class="border-t border-gray-800"><td class="py-2 pr-2 text-white font-bold">${esc(p.nome)}</td><td class="pr-2 text-gray-400">${esc(m)}</td><td class="text-center pr-2"><button data-act="verFotoCodigo" data-id="${esc(p.id)}" class="text-amber-500" aria-label="Ver imagem do código"><i data-lucide="image" class="w-4 h-4"></i></button></td><td class="text-gray-400">${esc(p.codigo)}</td></tr>`;
         }
-        return html + '</tbody></table>';
+        return '<button data-act="exportarCodigosCsv" class="w-full py-3 mb-3 rounded-xl border border-amber-500 text-[10px] font-black uppercase text-amber-500">Baixar lista em CSV</button>' + html + '</tbody></table>';
     }
     function verFotoCodigo(d) {
         const p = produtos.find(x => x.id === d.id);
@@ -1295,7 +1315,12 @@ document.addEventListener('error', (e) => {
         return [...mapa.values()].sort((a, b) => a.localeCompare(b, 'pt-BR'));
     };
     const DIAS_RELATORIO = ['Domingo', 'Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta', 'Sábado'];
-    function superioresAbrir() { const b = $('#superiores'); b.classList.remove('hidden'); b.classList.add('flex'); supEdit = null; superioresRender(); }
+    function superioresAbrir() {
+        const b = $('#superiores'); b.classList.remove('hidden'); b.classList.add('flex'); supEdit = null; superioresRender();
+        const ult = localStorage.getItem('ultimo_relatorio');
+        const txt = ult ? new Date(ult).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : 'nenhum ainda';
+        const corpo = $('#superiores-corpo'); if (corpo) corpo.insertAdjacentHTML('afterbegin', `<p class="text-[11px] text-gray-400 mb-3">Último relatório baixado: <b class="text-gray-200">${txt}</b></p>`);
+    }
     function superioresFechar() { const b = $('#superiores'); b.classList.add('hidden'); b.classList.remove('flex'); }
     function superioresRender() {
         const corpo = $('#superiores-corpo');
@@ -2184,7 +2209,11 @@ document.addEventListener('error', (e) => {
             if (dias >= 0 && dias <= 7) aviso = `<div class="card-app p-3 mb-3 text-[11px] text-amber-500 font-bold">Seu teste grátis termina em ${dias} ${dias === 1 ? 'dia' : 'dias'}. Escolha seu plano em Configurações.</div>`;
         }
         const nomesDia = ['Domingo', 'Segunda-feira', 'Terça-feira', 'Quarta-feira', 'Quinta-feira', 'Sexta-feira', 'Sábado'];
-        const canto = `<div class="text-right text-[10px] font-black uppercase text-amber-500 mb-1">${nomesDia[new Date().getDay()]}</div>`;
+        const ini7 = isoLocal(new Date(Date.now() - 6 * 86400000)), hojeISO = isoLocal(new Date());
+        const semanaN = visitas.filter(v => v.data >= ini7 && v.data <= hojeISO && !v.semVisita && !v.extra && !v.adiadaPara).length;
+        const canto = `<div class="text-right text-[10px] font-black uppercase text-amber-500 mb-1">${nomesDia[new Date().getDay()]} · ${semanaN} ${semanaN === 1 ? 'visita' : 'visitas'} na semana</div>`;
+        const elNav = document.getElementById('nav-codigo-n');
+        if (elNav) elNav.textContent = String(new Set(produtos.filter(p => p.codigo).map(p => p.codigo)).size);
         return canto + aviso + contador + htmlChipsMarca() + htmlHomeBase();
     }
     function htmlHomeBase() {
@@ -3103,7 +3132,7 @@ ${(!l.endereco || enderecoEditando === l.id) ? `
         buscaFechar: () => buscaFechar(),
         buscaIr: (d) => buscaIr(Number(d.i)),
         toggleContraste: () => toggleContraste(),
-        exportarDados: () => exportarCsv(),
+        exportarDados: () => exportarCsv(), exportarCodigosCsv: () => exportarCodigosCsv(),
         legal: (d) => abrirLegal(d.aba),
         legalFechar: () => fecharLegal(),
         pagarPlano: async (d) => {
