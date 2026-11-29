@@ -1521,10 +1521,10 @@ document.addEventListener('error', (e) => {
         btn.id = 'ajuda-global';
         btn.setAttribute('aria-label', 'Como funciona esta página');
         btn.textContent = '?';
-        btn.setAttribute('style', 'position:fixed;right:14px;top:150px;z-index:160;width:42px;height:42px;border-radius:9999px;border:2px solid #f59e0b;background:#000;color:#f59e0b;font-weight:900;font-size:18px;display:flex;align-items:center;justify-content:center');
+        btn.setAttribute('style', 'position:fixed;right:10px;top:10px;z-index:160;width:24px;height:24px;border-radius:9999px;border:1px solid rgba(245,158,11,0.45);background:transparent;color:rgba(245,158,11,0.75);font-weight:700;font-size:12px;line-height:1;display:flex;align-items:center;justify-content:center;padding:0');
         const painel = document.createElement('div');
         painel.id = 'ajuda-painel';
-        painel.setAttribute('style', 'display:none;position:fixed;left:12px;right:12px;top:200px;z-index:161;background:#111827;border:1px solid #f59e0b;border-radius:16px;padding:14px;color:#e5e7eb;font-size:15px;line-height:1.5');
+        painel.setAttribute('style', 'display:none;position:fixed;left:12px;right:12px;top:44px;z-index:161;background:#111827;border:1px solid #f59e0b;border-radius:16px;padding:14px;color:#e5e7eb;font-size:15px;line-height:1.5');
         painel.innerHTML = '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px"><b style="color:#f59e0b;text-transform:uppercase;font-size:12px">Como funciona</b><button id="ajuda-fechar" style="background:none;border:none;color:#9ca3af;font-size:20px">×</button></div><div id="ajuda-texto"></div>';
         btn.onclick = () => {
             if (painel.style.display === 'block') { painel.style.display = 'none'; return; }
