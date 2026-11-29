@@ -1716,6 +1716,18 @@ document.addEventListener('error', (e) => {
     function registrarSW() {
         if (!('serviceWorker' in navigator)) return;
         // quando o service worker novo assume, a página recarrega as bibliotecas por ele para guardá-las no aparelho
+        // Aviso de nova versão: só quando já existia uma versão aberta antes (não na primeira instalação)
+        const jaTinhaVersao = !!navigator.serviceWorker.controller;
+        let avisoVersaoMostrado = false;
+        navigator.serviceWorker.addEventListener('controllerchange', () => {
+            if (!jaTinhaVersao || avisoVersaoMostrado) return;
+            avisoVersaoMostrado = true;
+            const div = document.createElement('div');
+            div.setAttribute('style', 'position:fixed;left:12px;right:12px;top:12px;z-index:200;background:#111827;border:1px solid #f59e0b;border-radius:16px;padding:12px;display:flex;align-items:center;justify-content:space-between;gap:10px;color:#e5e7eb;font-size:13px');
+            div.innerHTML = '<span>Nova versão disponível.</span><button style="background:#f59e0b;color:#000;border:none;border-radius:10px;padding:8px 12px;font-weight:900;font-size:12px;text-transform:uppercase">Atualizar</button>';
+            div.querySelector('button').onclick = () => location.reload();
+            document.body.appendChild(div);
+        });
         navigator.serviceWorker.addEventListener('message', (e) => { if (e.data === 'sw-ativo-v1') aquecerCache(true); });
         navigator.serviceWorker.register('firebase-messaging-sw.js')
             .then(() => navigator.serviceWorker.ready)
