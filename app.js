@@ -1494,6 +1494,48 @@ document.addEventListener('error', (e) => {
             aviso('Não consegui pegar esse endereço. Tente de novo.', { soConfirmar: true });
         }
     }
+    /* ---- ajuda: botão "?" fixo, em todas as telas, com a explicação da página aberta ---- */
+    const AJUDA_PAGINAS = {
+        h: 'Esta é a tela principal. Aqui você vê os produtos que vencem e as visitas de hoje. Toque em um produto para ver as lojas.',
+        l: 'Aqui estão as suas lojas. Toque em uma loja para ver os detalhes ou registrar uma visita.',
+        c: 'Aqui ficam as opções do seu app. Toque em um grupo para abrir. Use a seta de voltar para sair dele.',
+        r: 'Aqui está a ordem das lojas que você visita hoje. Toque em Waze ou Google Maps para abrir o caminho.',
+        cap: 'Aqui você fala com a central de atendimento, se precisar de ajuda.',
+        p: 'Aqui você cadastra um produto. Escolha a loja, a marca, a validade e a quantidade.',
+        v: 'Aqui você registra a retirada de um produto que venceu.',
+        pdv: 'Aqui você tira a foto do ponto de venda. Escolha a loja antes de fotografar.',
+        codigos: 'Aqui estão os códigos de barras que você já cadastrou. Você pode baixar a lista em CSV.',
+        planograma: 'Aqui ficam as fotos de como os produtos estão nas prateleiras de cada loja.',
+        superiores: 'Aqui você cadastra quem recebe o seu relatório da semana.',
+    };
+    function paginaAjuda() {
+        const aberto = (id) => { const e = document.getElementById(id); return !!e && e.style.display !== 'none' && !e.classList.contains('hidden'); };
+        if (aberto('pdv')) return 'pdv';
+        if (aberto('codigos')) return 'codigos';
+        if (aberto('planograma')) return 'planograma';
+        if (aberto('superiores')) return 'superiores';
+        return view.tab;
+    }
+    function criarAjudaGlobal() {
+        const btn = document.createElement('button');
+        btn.id = 'ajuda-global';
+        btn.setAttribute('aria-label', 'Como funciona esta página');
+        btn.textContent = '?';
+        btn.setAttribute('style', 'position:fixed;right:14px;bottom:100px;z-index:160;width:42px;height:42px;border-radius:9999px;border:2px solid #f59e0b;background:#000;color:#f59e0b;font-weight:900;font-size:18px;display:flex;align-items:center;justify-content:center');
+        const painel = document.createElement('div');
+        painel.id = 'ajuda-painel';
+        painel.setAttribute('style', 'display:none;position:fixed;left:12px;right:12px;bottom:156px;z-index:161;background:#111827;border:1px solid #f59e0b;border-radius:16px;padding:14px;color:#e5e7eb;font-size:15px;line-height:1.5');
+        painel.innerHTML = '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px"><b style="color:#f59e0b;text-transform:uppercase;font-size:12px">Como funciona</b><button id="ajuda-fechar" style="background:none;border:none;color:#9ca3af;font-size:20px">×</button></div><div id="ajuda-texto"></div>';
+        btn.onclick = () => {
+            if (painel.style.display === 'block') { painel.style.display = 'none'; return; }
+            document.getElementById('ajuda-texto').textContent = AJUDA_PAGINAS[paginaAjuda()] || AJUDA_PAGINAS.h;
+            painel.style.display = 'block';
+        };
+        painel.querySelector('#ajuda-fechar').onclick = () => { painel.style.display = 'none'; };
+        document.body.append(btn, painel);
+    }
+    criarAjudaGlobal();
+
     /* ---- aprovação da agência/superior ---- */
     const aprovadoresDoPromotor = () => {
         const e = new Set();
@@ -1889,6 +1931,7 @@ document.addEventListener('error', (e) => {
                 <div class="absolute right-0 top-1/2 -translate-y-1/2 ${n > 0 && feitas === n ? 'text-amber-500' : 'text-gray-600'}"><i data-lucide="house" class="w-6 h-6"></i></div>
                 <div class="absolute -bottom-4 right-0 text-[9px] text-gray-500">Meta: ${feitas}</div>
             </div>
+            <div class="text-[10px] text-amber-500 font-black uppercase mt-6">${textoSemana()}</div>
         </div>`;
     }
     // Um card por produto; dentro, as lojas que têm esse vencimento
@@ -2210,6 +2253,12 @@ document.addEventListener('error', (e) => {
         // centralizado quando cabe; quando há mais marcas, a faixa desliza para o lado
         return `<div class="overflow-x-auto no-scrollbar pb-3 mb-2"><div class="flex gap-2 w-max mx-auto px-1">${chip('Todas', '')}${marcas.map(m => chip(m, m)).join('')}</div></div>`;
     }
+    function textoSemana() {
+        const nomesDia = ['Domingo', 'Segunda-feira', 'Terça-feira', 'Quarta-feira', 'Quinta-feira', 'Sexta-feira', 'Sábado'];
+        const ini7 = isoLocal(new Date(Date.now() - 6 * 86400000)), hojeISO = isoLocal(new Date());
+        const semanaN = visitas.filter(v => v.data >= ini7 && v.data <= hojeISO && !v.semVisita && !v.extra && !v.adiadaPara).length;
+        return `${nomesDia[new Date().getDay()]} · ${semanaN} ${semanaN === 1 ? 'visita' : 'visitas'} na semana`;
+    }
     function htmlHome() {
         const mes = isoLocal(new Date()).slice(0, 7);
         const n = vencidos.filter(v => (v.dataRetirada || '').startsWith(mes)).length;
@@ -2224,9 +2273,8 @@ document.addEventListener('error', (e) => {
         const ini7 = isoLocal(new Date(Date.now() - 6 * 86400000)), hojeISO = isoLocal(new Date());
         const semanaN = visitas.filter(v => v.data >= ini7 && v.data <= hojeISO && !v.semVisita && !v.extra && !v.adiadaPara).length;
         const canto = `<div class="text-right text-[10px] font-black uppercase text-amber-500 mb-1">${nomesDia[new Date().getDay()]} · ${semanaN} ${semanaN === 1 ? 'visita' : 'visitas'} na semana</div>`;
-        const elNav = document.getElementById('nav-codigo-n');
-        if (elNav) elNav.textContent = String(new Set(produtos.filter(p => p.codigo).map(p => p.codigo)).size);
-        return canto + aviso + contador + htmlChipsMarca() + htmlHomeBase();
+
+        return aviso + contador + htmlChipsMarca() + htmlHomeBase();
     }
     function htmlHomeBase() {
         const alertas = produtos.filter(p => diasAte(p.data) <= 5 && (!filtroMarcaHome || marcaDoProduto(p) === filtroMarcaHome))
@@ -2637,7 +2685,7 @@ ${(!l.endereco || enderecoEditando === l.id) ? `
     };
     function htmlConta() {
         const ajudaBtn = `<div class="flex justify-end mb-1"><button data-act="ajudaPagina" data-p="${contaSub || 'menu'}" class="w-8 h-8 rounded-full border border-amber-500 text-amber-500 text-sm font-black">?</button></div>`;
-        return ajudaBtn + htmlContaBase();
+        return htmlContaBase();
     }
     function htmlContaBase() {
         const voltar = `<button data-act="contaSub" data-sub="" class="text-amber-500 text-[11px] font-black uppercase mb-3">← Configurações</button>`;
@@ -3723,6 +3771,10 @@ ${(!l.endereco || enderecoEditando === l.id) ? `
             visitas = snap.docs.map(d => ({ id: d.id, ...d.data() }));
             if (view.tab === 'l' || view.tab === 'c' || view.tab === 'h') desenhar(false);
         }));
+        const baterPresenca = () => setDoc(doc(db, 'presenca', uid), { ultimo: serverTimestamp() }).catch(() => {});
+        baterPresenca();
+        const hbPresenca = setInterval(baterPresenca, 3 * 60 * 1000);
+        unsubs.push(() => clearInterval(hbPresenca));
         unsubs.push(onSnapshot(query(collection(db, 'solicitacoes'), where('promotorUid', '==', uid)), (snap) => {
             solicitacoes = snap.docs.map(d => ({ id: d.id, ...d.data() }));
             aplicarSolicitacoes();
