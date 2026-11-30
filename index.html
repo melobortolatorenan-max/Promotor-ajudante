@@ -132,6 +132,7 @@ html.alto-contraste .text-\[9px\], html.alto-contraste .text-\[8px\] { font-size
     </style>
 </head>
 <body>
+  <div style="position:fixed;top:0;left:0;right:0;height:5px;background:#f59e0b;z-index:200"></div>
 <!-- ESCOLHA DE PERFIL (promotor ou agência) -->
 <div id="escolha-perfil" class="hidden fixed inset-0 z-[300] bg-black flex-col items-center justify-center p-6">
   <div class="text-[10px] text-gray-500 font-black uppercase tracking-[0.3em] mb-2">Bem-vindo</div>
@@ -254,27 +255,30 @@ html.alto-contraste .text-\[9px\], html.alto-contraste .text-\[8px\] { font-size
     <!-- LOGIN / CRIAR CONTA -->
     <section id="tela-auth" class="secao overflow-y-auto no-scrollbar">
         <div class="m-auto w-full max-w-sm p-6">
-            <div class="flex flex-col items-center text-center mb-6">
-                <div style="width:112px;height:112px;border-radius:9999px;padding:12px;background:#000;border:2px solid rgba(245,158,11,0.5);box-shadow:0 0 40px rgba(245,158,11,0.35);display:flex;align-items:center;justify-content:center">
-                    <img src="robo.png" alt="Robô Ajudante" style="width:100%;height:100%;object-fit:contain">
+            <div class="flex items-center mb-6">
+                <img src="robo-login.png" alt="Robô Ajudante" style="width:124px;height:124px;object-fit:contain;flex-shrink:0;margin-left:-6px">
+                <div class="ml-5 text-left" style="min-width:0">
+                    <div class="text-[11px] font-bold text-gray-500 uppercase tracking-[0.3em]">Promotor</div>
+                    <div class="text-4xl font-black text-amber-500 italic uppercase leading-none mt-1">Ajudante</div>
+                    <p class="text-xs text-gray-400 mt-2">feito de promotor para promotor</p>
                 </div>
-                <div class="mt-6 text-[10px] font-bold text-gray-500 uppercase tracking-[0.3em]">Promotor</div>
-                <div class="text-3xl font-black text-amber-500 italic uppercase">Ajudante</div>
-                <p class="text-xs text-gray-500 mt-2">Organize seu dia de trabalho</p>
             </div>
-            <h2 class="text-2xl font-black text-white text-center mb-4">Bem-vindo de volta</h2>
-            <button data-act="fotoPdv" class="btn-amarelo flex items-center justify-center gap-2 mb-6"><i data-lucide="camera" class="w-5 h-5"></i> Foto PDV</button>
+            <div class="flex h-12 rounded-xl overflow-hidden border-2 border-amber-500 bg-[#1b2030] mb-6">
+                <div class="flex-1 flex items-center justify-center bg-amber-500 text-gray-950 text-xs font-black uppercase">Entrar</div>
+                <button data-act="authModo" class="flex-1 text-xs font-black uppercase text-gray-400 border-l-2 border-amber-500">Criar conta</button>
+                <button data-act="fotoPdv" class="flex-1 text-xs font-black uppercase text-gray-400 border-l-2 border-amber-500">Foto PDV</button>
+            </div>
             <h2 id="auth-titulo" class="hidden">Entrar</h2>
             <div class="space-y-4">
-                <input id="a-nome" class="input-custom hidden rounded-2xl py-4 bg-[#111827] border border-gray-800" placeholder="Seu nome" autocomplete="name" maxlength="60">
-                <input id="a-email" class="input-custom rounded-2xl py-4 bg-[#111827] border border-gray-800" type="email" placeholder="E-mail" autocomplete="email" inputmode="email">
-                <input id="a-senha" class="input-custom rounded-2xl py-4 bg-[#111827] border border-gray-800" type="password" placeholder="Senha (mínimo 6 caracteres)" autocomplete="current-password">
+                <input id="a-nome" class="input-custom hidden rounded-2xl py-4 bg-[#111827] border-2 border-amber-500" placeholder="Seu nome" autocomplete="name" maxlength="60">
+                <input id="a-email" class="input-custom rounded-2xl py-4 bg-[#111827] border-2 border-amber-500" type="email" placeholder="E-mail" autocomplete="email" inputmode="email">
+                <input id="a-senha" class="input-custom rounded-2xl py-4 bg-[#111827] border-2 border-amber-500" type="password" placeholder="Senha (mínimo 6 caracteres)" autocomplete="current-password">
                 <label id="a-aceite" class="hidden items-start gap-2 text-[11px] text-gray-400 leading-snug">
                     <input id="a-aceite-cb" type="checkbox" class="mt-0.5 accent-amber-500">
                     <span>Li e aceito os <button type="button" data-act="legal" data-aba="termos" class="underline text-amber-500">Termos de uso</button>, a <button type="button" data-act="legal" data-aba="privacidade" class="underline text-amber-500">Política de privacidade</button> e a <button type="button" data-act="legal" data-aba="reembolso" class="underline text-amber-500">Política de reembolso</button>.</span>
                 </label>
                 <p id="a-erro" class="text-red-500 text-[11px] font-bold min-h-[1rem]" role="alert"></p>
-                <button id="a-btn" data-act="authSubmit" class="btn-amarelo !bg-gradient-to-r !from-amber-400 !via-amber-500 !to-orange-500 py-4 rounded-2xl shadow-[0_0_30px_rgba(245,158,11,0.45)] tracking-wide !text-gray-950">ENTRAR</button>
+                <button id="a-btn" data-act="authSubmit" class="btn-amarelo !bg-amber-500 py-4 rounded-2xl tracking-wide !text-gray-950">ENTRAR</button>
                 <div class="flex items-center gap-3 text-gray-600 text-[9px] font-black uppercase"><span class="flex-1 h-px bg-gray-800"></span>ou<span class="flex-1 h-px bg-gray-800"></span></div>
                 <button id="a-google" data-act="authGoogle" class="hidden w-full py-4 rounded-2xl border border-gray-800 bg-[#111827] text-[10px] font-black uppercase text-white flex items-center justify-center gap-3">
                     <svg width="18" height="18" viewBox="0 0 48 48" aria-hidden="true"><path fill="#EA4335" d="M24 9.5c3.5 0 6.6 1.2 9.1 3.6l6.8-6.8C35.9 2.4 30.4 0 24 0 14.6 0 6.5 5.4 2.6 13.2l7.9 6.1C12.4 13.6 17.7 9.5 24 9.5z"/><path fill="#4285F4" d="M46.1 24.5c0-1.6-.1-3.1-.4-4.5H24v9h12.4c-.5 2.9-2.2 5.3-4.6 6.9l7.1 5.5c4.3-4 6.8-9.9 6.8-16.9z"/><path fill="#FBBC05" d="M10.5 28.7c-.5-1.4-.8-2.9-.8-4.7s.3-3.3.8-4.7l-7.9-6.1C.9 16.4 0 20.1 0 24s.9 7.6 2.6 10.8l7.9-6.1z"/><path fill="#34A853" d="M24 48c6.5 0 11.9-2.1 15.9-5.8l-7.1-5.5c-2 1.4-4.6 2.3-8.8 2.3-6.3 0-11.6-4.1-13.5-9.8l-7.9 6.1C6.5 42.6 14.6 48 24 48z"/></svg>
@@ -284,19 +288,8 @@ html.alto-contraste .text-\[9px\], html.alto-contraste .text-\[8px\] { font-size
                 <button data-escolha-trocar="1" class="w-full py-2 text-[10px] font-black text-gray-500 uppercase">Sou agência? Trocar perfil</button>
                 <button data-act="authReset" class="w-full py-2 text-[10px] font-black text-gray-600 uppercase">ESQUECI A SENHA</button>
                 <p class="text-center text-[10px] text-gray-600 leading-snug">Ao continuar, você concorda com os <button type="button" data-act="legal" data-aba="termos" class="underline">Termos de uso</button> e a <button type="button" data-act="legal" data-aba="privacidade" class="underline">Política de privacidade</button>.</p>
-            <div class="mt-10 flex flex-col items-center gap-2 text-center">
-                <p class="text-[10px] font-bold uppercase tracking-widest text-gray-600">Promotor Ajudante · <span id="versao-login"></span></p>
-                <p class="text-[10px] tracking-[0.3em] text-gray-600">Designed and created by:</p>
-                <svg viewBox="415 270 410 540" width="120" role="img" aria-label="Melo Staff" class="mt-1">
-                    <g fill="none" stroke="#6b7280" stroke-width="14" stroke-linecap="round" stroke-linejoin="round">
-                        <line x1="432" y1="288" x2="815" y2="672"/>
-                        <path d="M435 672 V410 L563 535"/>
-                        <path d="M668 428 L812 288 V535"/>
-                    </g>
-                    <text x="622" y="712" text-anchor="middle" font-size="44" font-weight="800" letter-spacing="18" fill="#6b7280">MELO</text>
-                    <text x="622" y="790" text-anchor="middle" font-size="36" font-weight="300" letter-spacing="22" fill="#6b7280">STAFF</text>
-                </svg>
-            </div>
+            <p class="text-center text-[11px] text-gray-400 mt-6">Design e criação: <a href="#" class="font-bold text-amber-500">Melo Staff</a></p>
+            <p class="text-center text-[10px] font-bold uppercase tracking-widest text-gray-600 mt-2">Promotor Ajudante · <span id="versao-login"></span></p>
             </div>
         </div>
     </section>
