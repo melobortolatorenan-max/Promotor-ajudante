@@ -272,7 +272,8 @@ html.alto-contraste .text-\[9px\], html.alto-contraste .text-\[8px\] { font-size
             <div class="space-y-4">
                 <input id="a-nome" class="input-custom hidden rounded-2xl py-4 bg-[#111827] border-2 border-amber-500" placeholder="Seu nome" autocomplete="name" maxlength="60">
                 <input id="a-email" class="input-custom rounded-2xl py-4 bg-[#111827] border-2 border-amber-500" type="email" placeholder="E-mail" autocomplete="email" inputmode="email">
-                <input id="a-senha" class="input-custom rounded-2xl py-4 bg-[#111827] border-2 border-amber-500" type="password" placeholder="Senha (mínimo 6 caracteres)" autocomplete="current-password">
+                <div class="relative"><input id="a-senha" class="input-custom pr-12 rounded-2xl py-4 bg-[#111827] border-2 border-amber-500" type="password" placeholder="Senha (mínimo 6 caracteres)" autocomplete="current-password"><button type="button" data-act="verSenha" class="absolute right-4 top-1/2 -translate-y-1/2 text-gray-400" aria-label="Mostrar senha"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#9ca3af" stroke-width="1.8"><path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg></button></div>
+                <button data-act="authReset" class="block ml-auto text-[11px] font-bold text-gray-400 uppercase -mt-2">Esqueci a senha</button>
                 <label id="a-aceite" class="hidden items-start gap-2 text-[11px] text-gray-400 leading-snug">
                     <input id="a-aceite-cb" type="checkbox" class="mt-0.5 accent-amber-500">
                     <span>Li e aceito os <button type="button" data-act="legal" data-aba="termos" class="underline text-amber-500">Termos de uso</button>, a <button type="button" data-act="legal" data-aba="privacidade" class="underline text-amber-500">Política de privacidade</button> e a <button type="button" data-act="legal" data-aba="reembolso" class="underline text-amber-500">Política de reembolso</button>.</span>
@@ -285,11 +286,9 @@ html.alto-contraste .text-\[9px\], html.alto-contraste .text-\[8px\] { font-size
                     ENTRAR COM O GOOGLE
                 </button>
                 <button id="a-troca" data-act="authModo" class="w-full py-3 text-[11px] font-black text-amber-500 uppercase">CRIAR CONTA NOVA</button>
-                <button data-escolha-trocar="1" class="w-full py-2 text-[10px] font-black text-gray-500 uppercase">Sou agência? Trocar perfil</button>
-                <button data-act="authReset" class="w-full py-2 text-[10px] font-black text-gray-600 uppercase">ESQUECI A SENHA</button>
-                <p class="text-center text-[10px] text-gray-600 leading-snug">Ao continuar, você concorda com os <button type="button" data-act="legal" data-aba="termos" class="underline">Termos de uso</button> e a <button type="button" data-act="legal" data-aba="privacidade" class="underline">Política de privacidade</button>.</p>
-            <p class="text-center text-[11px] text-gray-400 mt-6">Design e criação: <a href="#" class="font-bold text-amber-500">Melo Staff</a></p>
-            <p class="text-center text-[10px] font-bold uppercase tracking-widest text-gray-600 mt-2">Promotor Ajudante · <span id="versao-login"></span></p>
+                <p class="text-center text-sm text-gray-400 mt-2">Você é agência? <a href="https://agencia-ajudante.vercel.app" class="font-bold text-amber-500">Acesse seu app</a></p>
+            <p class="text-center text-[13px] text-gray-400 mt-6">Design e criação: <a href="#" class="font-bold text-amber-500">Melo Staff</a></p>
+            <p class="text-center text-[11px] text-gray-500 leading-snug mt-6">Ao continuar, você concorda com os <button type="button" data-act="legal" data-aba="termos" class="underline">Termos de uso</button> e a <button type="button" data-act="legal" data-aba="privacidade" class="underline">Política de privacidade</button>.</p>
             </div>
         </div>
     </section>

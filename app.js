@@ -1521,10 +1521,10 @@ document.addEventListener('error', (e) => {
         btn.id = 'ajuda-global';
         btn.setAttribute('aria-label', 'Como funciona esta página');
         btn.textContent = '?';
-        btn.setAttribute('style', 'position:fixed;right:10px;top:10px;z-index:160;width:24px;height:24px;border-radius:9999px;border:1px solid rgba(245,158,11,0.45);background:transparent;color:rgba(245,158,11,0.75);font-weight:700;font-size:12px;line-height:1;display:flex;align-items:center;justify-content:center;padding:0');
+        btn.setAttribute('style', 'position:fixed;right:18px;top:44px;z-index:160;width:24px;height:24px;border-radius:9999px;border:1px solid rgba(245,158,11,0.45);background:transparent;color:rgba(245,158,11,0.75);font-weight:700;font-size:12px;line-height:1;display:flex;align-items:center;justify-content:center;padding:0');
         const painel = document.createElement('div');
         painel.id = 'ajuda-painel';
-        painel.setAttribute('style', 'display:none;position:fixed;left:12px;right:12px;top:44px;z-index:161;background:#111827;border:1px solid #f59e0b;border-radius:16px;padding:14px;color:#e5e7eb;font-size:15px;line-height:1.5');
+        painel.setAttribute('style', 'display:none;position:fixed;left:12px;right:12px;top:76px;z-index:161;background:#111827;border:1px solid #f59e0b;border-radius:16px;padding:14px;color:#e5e7eb;font-size:15px;line-height:1.5');
         painel.innerHTML = '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px"><b style="color:#f59e0b;text-transform:uppercase;font-size:12px">Como funciona</b><button id="ajuda-fechar" style="background:none;border:none;color:#9ca3af;font-size:20px">×</button></div><div id="ajuda-texto"></div>';
         btn.onclick = () => {
             if (painel.style.display === 'block') { painel.style.display = 'none'; return; }
@@ -2848,7 +2848,7 @@ ${(!l.endereco || enderecoEditando === l.id) ? `
         novoVencido: () => ir('v', { de: view.tab === 'r' ? 'r' : 'h' }),
         novoProdutoTopo: () => ir('p', { preLoja: '', preMarca: '', origem: null, origemMarca: null }),
         filtroMarca: (d) => { filtroMarcaHome = d.marca || ''; desenhar(); },
-        vozRota: () => vozRota(), exportarPdf: () => exportarPdf(), pdvLojaConfirmar: () => pdvLojaConfirmar(), pdvLojaCancelar: () => pdvLojaCancelar(), contaSub: (d) => { contaSub = d.sub || null; if (contaSub) sessionStorage.setItem('conta_sub', contaSub); else sessionStorage.removeItem('conta_sub'); desenhar(); },
+        vozRota: () => vozRota(), exportarPdf: () => exportarPdf(), pdvLojaConfirmar: () => pdvLojaConfirmar(), pdvLojaCancelar: () => pdvLojaCancelar(), verSenha: () => { const i = document.getElementById('a-senha'); if (i) i.type = i.type === 'password' ? 'text' : 'password'; }, contaSub: (d) => { contaSub = d.sub || null; if (contaSub) sessionStorage.setItem('conta_sub', contaSub); else sessionStorage.removeItem('conta_sub'); desenhar(); },
         ajudaPagina: (d) => aviso(AJUDA_CONTA[d.p] || AJUDA_CONTA.menu, { titulo: 'Como funciona' }),
         novidades: () => aviso('<b>Novidades</b><br>• Aprovação da agência para sem visita, adiar e dias de visita.<br>• Relatório semanal e informativos para baixar.<br>• Configurações em grupos, com Bloco de notas e Códigos.<br>• Foto PDV: a visita só é registrada depois da foto.<br>• Caixas de aviso no estilo do app.', { titulo: 'Novidades' }), compactoAlternar: () => compactoAlternar(), semVisitaEscolha: (d) => semVisitaEscolha(d.id), semVisitaEscolhaFechar: () => semVisitaEscolhaFechar(), adiarAbrir: (d) => { semVisitaEscolhaFechar(); adiarAbrir(d.id); }, adiarEscolher: (d) => adiarEscolher(d.dia), adiarFechar: () => adiarFechar(), relatorioEnviarAgora: () => relatorioEnviarAgora(),
         cadTipo: (d) => { const s = capturarFormCadastro(); scanPendente = s; marcaPendente = s.marcaNome || null; ir(d.tipo, { preLoja: s.lojaId || '' }); setTimeout(aplicarScanPendente, 0); },
