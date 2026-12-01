@@ -132,7 +132,7 @@ html.alto-contraste .text-\[9px\], html.alto-contraste .text-\[8px\] { font-size
     </style>
 </head>
 <body>
-  <div style="position:fixed;top:0;left:0;right:0;height:5px;background:#f59e0b;z-index:200"></div>
+  
 <!-- ESCOLHA DE PERFIL (promotor ou agência) -->
 <div id="escolha-perfil" class="hidden fixed inset-0 z-[300] bg-black flex-col items-center justify-center p-6">
   <div class="text-[10px] text-gray-500 font-black uppercase tracking-[0.3em] mb-2">Bem-vindo</div>
@@ -254,6 +254,7 @@ html.alto-contraste .text-\[9px\], html.alto-contraste .text-\[8px\] { font-size
 
     <!-- LOGIN / CRIAR CONTA -->
     <section id="tela-auth" class="secao overflow-y-auto no-scrollbar">
+        <div style="position:fixed;top:0;left:0;right:0;height:5px;background:#f59e0b;z-index:200"></div>
         <div class="m-auto w-full max-w-sm p-6">
             <div class="flex items-center mb-6">
                 <img src="robo-login.png" alt="Robô Ajudante" style="width:124px;height:124px;object-fit:contain;flex-shrink:0;margin-left:-6px">
@@ -264,9 +265,9 @@ html.alto-contraste .text-\[9px\], html.alto-contraste .text-\[8px\] { font-size
                 </div>
             </div>
             <div class="flex h-12 rounded-xl overflow-hidden border-2 border-amber-500 bg-[#1b2030] mb-6">
-                <div class="flex-1 flex items-center justify-center bg-amber-500 text-gray-950 text-xs font-black uppercase">Entrar</div>
-                <button data-act="authModo" class="flex-1 text-xs font-black uppercase text-gray-400 border-l-2 border-amber-500">Criar conta</button>
-                <button data-act="fotoPdv" class="flex-1 text-xs font-black uppercase text-gray-400 border-l-2 border-amber-500">Foto PDV</button>
+                <button id="aba-entrar" data-act="authEntrar" class="flex-1 flex items-center justify-center bg-amber-500 text-gray-950 text-xs font-black uppercase">Entrar</button>
+                <button id="aba-criar" data-act="authModo" class="flex-1 text-xs font-black uppercase text-gray-400 border-l-2 border-amber-500">Criar conta</button>
+                <button id="aba-pdv" data-act="fotoPdv" class="flex-1 text-xs font-black uppercase text-gray-400 border-l-2 border-amber-500">Foto PDV</button>
             </div>
             <h2 id="auth-titulo" class="hidden">Entrar</h2>
             <div class="space-y-4">

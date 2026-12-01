@@ -325,6 +325,7 @@ document.addEventListener('error', (e) => {
         janela.focus(); setTimeout(() => janela.print(), 300);
     }
     async function pdvAbrir() {
+        if (!userInfo) { pdvAbrirCameraNativa(); return; }   // sem login: sem loja, direto para a câmera
         if (!pdvLojaValida()) return pdvListaLojas(() => pdvAbrirCameraNativa());
         pdvAbrirCameraNativa();
         await pdvAbrirCamera();
@@ -336,6 +337,7 @@ document.addEventListener('error', (e) => {
         const box = $('#pdv'); box.classList.add('hidden'); box.classList.remove('flex');
     }
     async function pdvCapturar(externa) {
+        if (!userInfo) return pdvCapturarPublica(externa);
         const imgExt = (typeof ImageBitmap !== 'undefined' && externa instanceof ImageBitmap) ? externa : null;
         if (!pdvLojaValida()) { pdvListaLojas(null); return; }   // janela de 30 min terminou: pergunta a loja de novo
         const campoNome = $('#pdv-nome-box').classList.contains('hidden') ? '' : $('#pdv-nome').value.trim();
@@ -382,6 +384,45 @@ document.addEventListener('error', (e) => {
         const bx2 = $('#pdv'); bx2.classList.add('hidden'); bx2.classList.remove('flex');
         toast('Foto salva.');
         if (pdvLoja) registrarVisitaAuto(pdvLoja.lojaId);
+    }
+    // Foto PDV sem login: sem loja, sem nome e sem registro de visita.
+    // Carimbo: faixa escura com a logo do app, data e hora.
+    async function pdvCapturarPublica(externa) {
+        const img = (typeof ImageBitmap !== 'undefined' && externa instanceof ImageBitmap) ? externa : null;
+        if (!img) return aviso('Não consegui usar essa foto. Tente de novo.', { soConfirmar: true });
+        const W0 = img.width, H0 = img.height;
+        const c = document.createElement('canvas'); c.width = W0; c.height = H0;
+        const ctx = c.getContext('2d');
+        ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
+        ctx.drawImage(img, 0, 0, W0, H0);
+        const logo = logoParaMarca();
+        if (!logo.complete) await new Promise(r => { logo.onload = r; logo.onerror = r; });
+        const pad = Math.round(W0 * 0.025), fs = Math.round(W0 * 0.045), linha = Math.round(W0 * 0.012);
+        const logoH = Math.round(W0 * 0.13);
+        const bandH = Math.max(logoH, fs * 1.2) + pad * 2;
+        const y0 = H0 - bandH;
+        ctx.save(); ctx.fillStyle = 'rgba(0,0,0,0.6)'; ctx.fillRect(0, y0, W0, bandH); ctx.restore();
+        ctx.save(); ctx.fillStyle = '#f59e0b'; ctx.fillRect(0, y0, W0, linha); ctx.restore();
+        if (logo.naturalWidth) {
+            const lw = logoH * (logo.naturalWidth / logo.naturalHeight);
+            ctx.drawImage(logo, pad, y0 + pad, lw, logoH);
+        }
+        const ag = new Date();
+        const dataHora = ag.toLocaleDateString('pt-BR') + ' ' + String(ag.getHours()).padStart(2, '0') + ':' + String(ag.getMinutes()).padStart(2, '0');
+        ctx.save();
+        ctx.shadowColor = 'rgba(0,0,0,.75)'; ctx.shadowBlur = fs * 0.4;
+        ctx.fillStyle = '#f59e0b'; ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
+        ctx.font = `800 ${fs}px Arial, sans-serif`;
+        ctx.fillText(dataHora, W0 - pad, y0 + bandH / 2);
+        ctx.restore();
+        const s = Math.min(1, 1600 / Math.max(W0, H0));
+        const c2 = document.createElement('canvas'); c2.width = Math.round(W0 * s); c2.height = Math.round(H0 * s);
+        c2.getContext('2d').drawImage(c, 0, 0, c2.width, c2.height);
+        pdv.blob = await new Promise(r => c2.toBlob(r, 'image/jpeg', 0.85));
+        const stamp = isoLocal(ag) + ' ' + String(ag.getHours()).padStart(2, '0') + '-' + String(ag.getMinutes()).padStart(2, '0') + '-' + String(ag.getSeconds()).padStart(2, '0');
+        pdv.nomeArq = `Promotor Ajudante - foto pdv - ${stamp}.jpg`;
+        pdvSalvar();
+        toast('Foto salva.');
     }
     async function pdvCompartilhar() {
         if (!pdv.blob) return;
@@ -2814,6 +2855,14 @@ ${(!l.endereco || enderecoEditando === l.id) ? `
         return Promise.all(execs);
     }
 
+    // aba ativa do login: Entrar, Criar conta ou Foto PDV
+    function abaLogin(modo) {
+        [['entrar', '#aba-entrar'], ['criar', '#aba-criar'], ['pdv', '#aba-pdv']].forEach(([k, sel]) => {
+            const el = document.querySelector(sel); if (!el) return;
+            const on = k === modo;
+            el.classList.toggle('bg-amber-500', on); el.classList.toggle('text-gray-950', on); el.classList.toggle('text-gray-400', !on);
+        });
+    }
     const acoes = {
         tab: (d) => ir(d.id),
         verLoja: (d) => ir('l', { lojaId: d.id }),
@@ -3022,6 +3071,7 @@ ${(!l.endereco || enderecoEditando === l.id) ? `
             else addDoc(colProd(), { ...dados, criadoEm: serverTimestamp() }).then(r => { ultimoRegistro = { colecao: 'produtos', id: r.id, nome: dados.nome }; registrarVisitaAuto(lojaId); }).catch(erroDb);
             if (voltar) ir('l', voltar); else ir('h');
         },
+        authEntrar: () => { if (modoCriar) acoes.authModo(); else abaLogin('entrar'); },
         authModo: () => {
             modoCriar = !modoCriar;
             $('#a-nome').classList.toggle('hidden', !modoCriar);
@@ -3031,6 +3081,7 @@ ${(!l.endereco || enderecoEditando === l.id) ? `
             $('#a-troca').textContent = modoCriar ? 'JÁ TENHO CONTA' : 'CRIAR CONTA NOVA';
             $('#a-senha').autocomplete = modoCriar ? 'new-password' : 'current-password';
             $('#a-erro').textContent = '';
+            abaLogin(modoCriar ? 'criar' : 'entrar');
         },
         authSubmit: async () => {
             const email = $('#a-email').value.trim(), senha = $('#a-senha').value, nome = $('#a-nome').value.trim();
@@ -3119,7 +3170,7 @@ ${(!l.endereco || enderecoEditando === l.id) ? `
                 clearTimeout(t); cap.enviando = false; btn.disabled = false;
             }
         },
-        fotoPdv: () => pdvAbrir(),
+        fotoPdv: () => { abaLogin('pdv'); pdvAbrir(); },
         camZoom: (d) => camZoom(d.box, Number(d.z)), camFlash: (d) => camFlash(d.box),
         pdvCapturar: () => pdvAbrirCameraNativa(),
         pdvCompartilhar: () => pdvCompartilhar(),
@@ -3860,7 +3911,7 @@ ${(!l.endereco || enderecoEditando === l.id) ? `
 
     (window.lucide && lucide.createIcons());
     document.getElementById('pdv-arquivo')?.addEventListener('change', pdvArquivoEscolhido);
-    document.getElementById('pdv-arquivo')?.addEventListener('cancel', () => pdvListaLojas(() => pdvAbrirCameraNativa()));
+    document.getElementById('pdv-arquivo')?.addEventListener('cancel', () => { if (userInfo) pdvListaLojas(() => pdvAbrirCameraNativa()); });
     aplicarTamanhoTexto();
     configurarCabecalhoRolagem();
     // no Android, mostra o banner de instalação mesmo sem o aviso automático do Chrome
