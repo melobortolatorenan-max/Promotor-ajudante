@@ -869,7 +869,8 @@ document.addEventListener('error', (e) => {
         aviso('Senha redefinida. Use a nova senha na próxima vez que entrar.', { soConfirmar: true });
     }
     // ---- planos ----
-    const PRECO_MENSAL = 50;
+    const PRECO_MENSAL = 49.90;
+    const PRECO_MENSAL_TXT = '49,90';
     const fimTesteISO = () => { if (!criadaEm) return null; const d = new Date(criadaEm); d.setDate(d.getDate() + 60); return isoLocal(d); };
     const dataDeTs = (ts) => (ts && typeof ts.toDate === 'function') ? ts.toDate() : (ts ? new Date(ts) : null);
     const planoPago = () => (perfilAcesso.plano === 'mensal' || perfilAcesso.plano === 'anual') && typeof perfilAcesso.acessoAte === 'string';
@@ -889,7 +890,7 @@ document.addEventListener('error', (e) => {
             const cancelada = mensal && perfilAcesso.assinatura && perfilAcesso.assinatura.status === 'cancelada';
             return `<div class="card-app p-4 mb-4">
                 <div class="text-[9px] text-gray-500 font-black uppercase mb-2">Assinatura</div>
-                <p class="text-[12px] text-gray-300 leading-relaxed">Plano <b class="text-white">${mensal ? 'mensal' : 'anual'}</b><br>Valor: <b class="text-white">${mensal ? 'R$ ' + PRECO_MENSAL + ',00 por mês' : 'R$ ' + PRECO_ANUAL + ',00 pago de uma vez'}</b><br>Assinado em: <b class="text-white">${inicio ? inicio.toLocaleDateString('pt-BR') : '-'}</b><br>Tempo de uso: <b class="text-white">${meses} ${meses === 1 ? 'mês' : 'meses'}</b><br>Acesso até: <b class="text-white">${dataBR(perfilAcesso.acessoAte)}</b></p>
+                <p class="text-[12px] text-gray-300 leading-relaxed">Plano <b class="text-white">${mensal ? 'mensal' : 'anual'}</b><br>Valor: <b class="text-white">${mensal ? 'R$ ' + PRECO_MENSAL_TXT + ' por mês' : 'R$ ' + PRECO_ANUAL_TXT + ' pago de uma vez'}</b><br>Assinado em: <b class="text-white">${inicio ? inicio.toLocaleDateString('pt-BR') : '-'}</b><br>Tempo de uso: <b class="text-white">${meses} ${meses === 1 ? 'mês' : 'meses'}</b><br>Acesso até: <b class="text-white">${dataBR(perfilAcesso.acessoAte)}</b></p>
                 ${mensal && !cancelada ? `<button data-act="cancelarAssinatura" class="mt-3 w-full py-3 rounded-xl border border-red-900/50 text-[10px] font-black uppercase text-red-500">Cancelar assinatura</button>` : ''}
                 ${cancelada ? `<p class="mt-3 text-[11px] text-gray-500">Assinatura cancelada. O acesso segue até a data acima.</p>` : ''}
                 <div class="mt-4 border-t border-gray-800 pt-3"><div class="text-[9px] text-gray-500 font-black uppercase mb-2">Recibos</div><div id="recibos-lista" class="text-[12px] text-gray-400">Carregando...</div></div>
@@ -911,13 +912,13 @@ document.addEventListener('error', (e) => {
         return `
             <div class="card-app p-4 mb-3">
                 <div class="text-[9px] text-gray-500 font-black uppercase mb-1">Plano mensal</div>
-                <div class="text-3xl font-black text-white">R$ ${PRECO_MENSAL},00<span class="text-xs text-gray-500"> /mês</span></div>
+                <div class="text-3xl font-black text-white">R$ ${PRECO_MENSAL_TXT}<span class="text-xs text-gray-500"> /mês</span></div>
                 <p class="text-[11px] text-gray-400 mt-1">Cartão de crédito. A cobrança é automática todo mês.</p>
                 <button data-act="pagarPlano" data-plano="mensal" class="btn-amarelo mt-3">ASSINAR MENSAL</button>
             </div>
             <div class="card-app p-4 mb-3">
-                <div class="text-[9px] text-gray-500 font-black uppercase mb-1">Plano anual · 15% de desconto</div>
-                <div class="text-3xl font-black text-white">R$ ${PRECO_ANUAL},00<span class="text-xs text-gray-500"> /ano</span></div>
+                <div class="text-[9px] text-gray-500 font-black uppercase mb-1">Plano anual · economize R$ 98,80</div>
+                <div class="text-3xl font-black text-white">R$ ${PRECO_ANUAL_TXT}<span class="text-xs text-gray-500"> /ano</span></div>
                 <p class="text-[11px] text-gray-400 mt-1">Pix ou débito. Pagamento único, com 365 dias de acesso.</p>
                 <button data-act="pagarPlano" data-plano="anual" class="btn-amarelo mt-3">PAGAR ANUAL</button>
             </div>`;
@@ -1687,7 +1688,8 @@ document.addEventListener('error', (e) => {
 
     /* ---- cobrança: acesso anual ---- */
     const PAGAMENTO_LINK = 'https://mpago.la/1Vi3SVH';
-    const PRECO_ANUAL = 510;   // valor do plano anual (15% de desconto sobre 12 × R$ 50,00)
+    const PRECO_ANUAL = 500;   // valor do plano anual: economia de R$ 98,80 sobre 12 × R$ 49,90
+    const PRECO_ANUAL_TXT = '500,00';
     const DATA_CORTE = new Date('2026-11-07T18:00:00-03:00');   // contas criadas ANTES desta data continuam grátis
     let contaAntiga = false, perfilAcesso = {}, appAberto = false;
     let diasAviso = [2, 3, 5];   // dias antes do vencimento em que o promotor quer ser avisado (1 a 5)
