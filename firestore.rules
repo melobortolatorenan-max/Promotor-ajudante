@@ -1,0 +1,173 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // A agência só lê os dados de um promotor se houver vínculo com o e-mail verificado dela
+    function agenciaVinculada(uid) {
+      return request.auth != null
+        && request.auth.token.email_verified == true
+        && exists(/databases/$(database)/documents/vinculos/$(request.auth.token.email)/promotores/$(uid));
+    }
+
+    // Documento do usuário (promotor): lê e edita o próprio, sem mexer nos campos de acesso/pagamento
+    match /users/{uid} {
+      allow read: if request.auth != null && request.auth.uid == uid;
+      allow delete: if request.auth != null && request.auth.uid == uid;
+      allow create: if request.auth != null && request.auth.uid == uid
+        && !request.resource.data.keys().hasAny(['acessoAte', 'gratis', 'liberadoEm', 'voucherUsado', 'voucherEm']);
+      allow update: if request.auth != null && request.auth.uid == uid
+        && !request.resource.data.diff(resource.data).affectedKeys()
+             .hasAny(['acessoAte', 'gratis', 'liberadoEm', 'voucherUsado', 'voucherEm']);
+    }
+
+    // Recibos da assinatura: o dono lê; só o servidor escreve
+    match /users/{uid}/recibos/{id} {
+      allow read: if request.auth != null && request.auth.uid == uid;
+      allow write: if false;
+    }
+
+    // Dados do promotor: o dono escreve; a agência vinculada só lê
+    match /users/{uid}/lojas/{id} {
+      allow read: if (request.auth != null && request.auth.uid == uid) || agenciaVinculada(uid);
+      allow write: if request.auth != null && request.auth.uid == uid;
+    }
+    match /users/{uid}/produtos/{id} {
+      allow read: if (request.auth != null && request.auth.uid == uid) || agenciaVinculada(uid);
+      allow write: if request.auth != null && request.auth.uid == uid;
+    }
+    match /users/{uid}/vencidos/{id} {
+      allow read: if (request.auth != null && request.auth.uid == uid) || agenciaVinculada(uid);
+      allow write: if request.auth != null && request.auth.uid == uid;
+    }
+    match /users/{uid}/visitas/{id} {
+      allow read: if (request.auth != null && request.auth.uid == uid) || agenciaVinculada(uid);
+      allow write: if request.auth != null && request.auth.uid == uid;
+    }
+
+    // Dados só do dono
+    match /users/{uid}/planogramas/{id} {
+      allow read, write: if request.auth != null && request.auth.uid == uid;
+    }
+    match /users/{uid}/tokens/{id} {
+      allow read, write: if request.auth != null && request.auth.uid == uid;
+    }
+
+    // Superiores: recebem o relatório por e-mail, então o e-mail é validado
+    match /users/{uid}/superiores/{id} {
+      allow read, delete: if request.auth != null && request.auth.uid == uid;
+      allow create, update: if request.auth != null && request.auth.uid == uid
+        && request.resource.data.nome is string && request.resource.data.nome.size() <= 80
+        && request.resource.data.email is string && request.resource.data.email.size() <= 120
+        && request.resource.data.email.matches('^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$')
+        && request.resource.data.marcas is list && request.resource.data.marcas.size() <= 50;
+    }
+
+    // Vínculos promotor -> agência (chave: e-mail do superior)
+    // O promotor cria e atualiza o próprio vínculo; a agência lê, renomeia (apelido) e remove
+    match /vinculos/{email}/promotores/{uid} {
+      allow read: if request.auth != null && request.auth.token.email == email;
+      allow create, update: if request.auth != null && request.auth.uid == uid
+        && request.resource.data.keys().hasOnly(['nome', 'marcas', 'atualizadoEm', 'apelido']);
+      allow update: if request.auth != null && request.auth.token.email == email
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['apelido', 'marcas', 'comentario', 'comentarioEm', 'comentarios']);
+      allow delete: if request.auth != null
+        && (request.auth.token.email == email || request.auth.uid == uid);
+    }
+
+    // Convites: a agência envia para o e-mail do promotor; o promotor responde
+    match /convites/{email}/pedidos/{agenciaUid} {
+      allow read: if request.auth != null && request.auth.token.email == email;
+      allow create, update: if request.auth != null && request.auth.uid == agenciaUid
+        && request.auth.token.email_verified == true
+        && request.resource.data.status == 'pendente'
+        && request.resource.data.promotorEmail == email
+        && request.resource.data.keys().hasOnly(['agenciaUid', 'agenciaNome', 'agenciaEmail', 'promotorEmail', 'status', 'criadoEm', 'expiraEm']);
+      allow update: if request.auth != null && request.auth.token.email == email
+        && request.resource.data.status in ['aceito', 'recusado']
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'respondidoEm']);
+      allow delete: if request.auth != null && request.auth.uid == agenciaUid;
+    }
+
+    // Perfil da agência: só o dono lê e grava
+    match /agencias/{uid} {
+      allow read, create, delete: if request.auth != null && request.auth.uid == uid;
+      // a data de início do teste não pode ser alterada depois de gravada
+      allow update: if request.auth != null && request.auth.uid == uid
+        && (!('inicioTeste' in resource.data) || request.resource.data.inicioTeste == resource.data.inicioTeste);
+    }
+
+    // Assinatura da agência: o dono só lê. Quem grava é o servidor (aviso do Mercado Pago)
+    match /assinaturas/{uid} {
+      allow read: if request.auth != null && request.auth.uid == uid;
+    }
+
+    // Cópia dos convites da agência (para acompanhar o status)
+    match /agencias/{uid}/convites/{pe} {
+      allow read, create, update, delete: if request.auth != null && request.auth.uid == uid;
+      allow update: if request.auth != null && request.auth.token.email == pe
+        && request.resource.data.status in ['aceito', 'recusado']
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'respondidoEm']);
+    }
+
+    // Base compartilhada de códigos de barras
+    match /codigos/{codigo} {
+      allow read: if request.auth != null;
+      allow create: if request.auth != null
+        && request.resource.data.codigo == codigo
+        && request.resource.data.criadoPor == request.auth.uid
+        && request.resource.data.keys().hasOnly(
+             ['codigo', 'nome', 'setor', 'marcaNome', 'criadoPor', 'criadoEm', 'definidoPor', 'definidoEm']);
+      allow update: if request.auth != null
+        && resource.data.codigo == codigo
+        && (
+          ( resource.data.nome == null
+            && request.resource.data.nome is string
+            && request.resource.data.definidoPor == request.auth.uid
+            && request.resource.data.diff(resource.data).affectedKeys()
+                 .hasOnly(['nome', 'setor', 'marcaNome', 'definidoPor', 'definidoEm']) )
+          ||
+          ( resource.data.marcaNome == null
+            && request.resource.data.marcaNome is string
+            && request.resource.data.nome == resource.data.nome
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['marcaNome']) )
+        );
+    }
+
+    // Feedback do usuário: só envia com o próprio uid
+    match /feedback/{id} {
+      allow create: if request.auth != null
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.keys().hasOnly(['uid', 'nota', 'criadoEm']);
+      allow read: if false;
+    }
+
+    // Solicitações de aprovação (sem visita, adiar, dias de visita)
+    match /solicitacoes/{id} {
+      allow create: if request.auth != null
+        && request.resource.data.promotorUid == request.auth.uid
+        && request.resource.data.status == 'pendente'
+        && request.resource.data.applied == false;
+      allow read: if request.auth != null
+        && (resource.data.promotorUid == request.auth.uid
+            || request.auth.token.email.lower() in resource.data.aprovadores);
+      allow update: if request.auth != null
+        && (
+          (resource.data.promotorUid == request.auth.uid
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['applied']))
+          || (request.auth.token.email.lower() in resource.data.aprovadores
+            && resource.data.status == 'pendente'
+            && request.resource.data.status in ['aprovada', 'recusada']
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'respondidoEm', 'respondidoPor']))
+        );
+    }
+
+    // Presença: o promotor avisa que o app está aberto (a cada 3 min); as agências leem
+    match /presenca/{uid} {
+      allow read: if request.auth != null;
+      allow write: if request.auth != null && request.auth.uid == uid
+        && request.resource.data.keys().hasOnly(['ultimo']);
+    }
+
+    // Todo o resto fica bloqueado
+  }
+}
