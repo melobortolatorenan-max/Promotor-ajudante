@@ -9,7 +9,7 @@ document.addEventListener('error', (e) => {
     import { initializeApp } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js";
     import { normaliza, distancia, motivoObrigatorio, parseValidade } from "./regras.mjs";
     import { initializeAppCheck, ReCaptchaEnterpriseProvider } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-app-check.js";
-    import { getAuth, onAuthStateChanged, createUserWithEmailAndPassword, signInWithEmailAndPassword, signOut, sendPasswordResetEmail, updateProfile, GoogleAuthProvider, signInWithPopup, deleteUser }
+    import { getAuth, onAuthStateChanged, createUserWithEmailAndPassword, signInWithEmailAndPassword, signOut, sendPasswordResetEmail, updateProfile, GoogleAuthProvider, signInWithPopup, deleteUser, isSignInWithEmailLink, signInWithEmailLink, updatePassword }
         from "https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js";
     import { initializeFirestore, persistentLocalCache, persistentMultipleTabManager, collection, doc, setDoc, addDoc, updateDoc, deleteDoc, onSnapshot, query, orderBy, where, writeBatch, serverTimestamp, getDoc, getDocs, runTransaction, waitForPendingWrites }
         from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
@@ -3909,7 +3909,46 @@ ${(!l.endereco || enderecoEditando === l.id) ? `
     }
     iniciarEscolhaPerfil();
 
-        onAuthStateChanged(auth, (user) => user ? entrar(user) : aoSair());
+        // ---- Entrada pelo link enviado pela agência (conta criada sem senha) ----
+    function pedirNovaSenha() {
+        const ov = document.createElement('div');
+        ov.id = 'ov-senha';
+        ov.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.92);z-index:300;display:flex;align-items:center;justify-content:center;padding:24px';
+        ov.innerHTML = `<div style="width:100%;max-width:360px;border:1px solid #f59e0b;border-radius:16px;background:#111827;padding:22px">
+            <div style="color:#f59e0b;font-weight:900;font-style:italic;text-transform:uppercase;font-size:18px;margin-bottom:6px">Crie sua senha</div>
+            <div style="color:#9ca3af;font-size:12px;margin-bottom:14px">Use esta senha para entrar no app daqui em diante.</div>
+            <input id="ns-1" type="password" placeholder="Nova senha (mínimo 6 caracteres)" style="width:100%;height:50px;border:2px solid #f59e0b;border-radius:12px;background:#1b2030;color:#fff;padding:0 14px;margin-bottom:10px">
+            <input id="ns-2" type="password" placeholder="Confirmar senha" style="width:100%;height:50px;border:2px solid #f59e0b;border-radius:12px;background:#1b2030;color:#fff;padding:0 14px">
+            <div id="ns-erro" style="color:#f87171;font-size:12px;min-height:18px;margin-top:8px"></div>
+            <button id="ns-ok" style="width:100%;height:50px;border-radius:12px;background:#f59e0b;color:#111;font-weight:800;margin-top:6px">SALVAR SENHA</button>
+        </div>`;
+        document.body.appendChild(ov);
+        const erro = (t) => { document.getElementById('ns-erro').textContent = t; };
+        document.getElementById('ns-ok').onclick = async () => {
+            const s1 = document.getElementById('ns-1').value;
+            const s2 = document.getElementById('ns-2').value;
+            if (s1.length < 6) return erro('A senha precisa ter pelo menos 6 caracteres.');
+            if (s1 !== s2) return erro('As senhas não são iguais.');
+            try {
+                await updatePassword(auth.currentUser, s1);
+                ov.remove();
+            } catch (e) {
+                erro('Não foi possível salvar a senha. Tente de novo.');
+            }
+        };
+    }
+    {
+        const parOrigem = new URLSearchParams(location.search);
+        if (parOrigem.get('criarSenha') === '1' && isSignInWithEmailLink(auth, location.href)) {
+            const emailLink = parOrigem.get('email') || '';
+            if (emailLink) {
+                signInWithEmailLink(auth, emailLink, location.href)
+                    .then(() => { history.replaceState(null, '', location.pathname); pedirNovaSenha(); })
+                    .catch(() => { history.replaceState(null, '', location.pathname); });
+            }
+        }
+    }
+    onAuthStateChanged(auth, (user) => user ? entrar(user) : aoSair());
     }
 
     (window.lucide && lucide.createIcons());
