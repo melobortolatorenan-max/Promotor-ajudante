@@ -79,7 +79,6 @@ module.exports = async (req, res) => {
           items: [{ title: titulo, quantity: 1, unit_price: valor, currency_id: 'BRL' }],
           statement_descriptor: 'PROMOTORAJUDANTE',
           external_reference: id,
-          payer: { email: agenciaEmail },
           payment_methods: { excluded_payment_types: [{ id: 'credit_card' }, { id: 'ticket' }] },
           notification_url: notificacao,
           back_urls: { success: URL_AGENCIA, failure: URL_AGENCIA, pending: URL_AGENCIA },
