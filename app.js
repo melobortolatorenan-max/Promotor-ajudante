@@ -2189,7 +2189,7 @@ document.addEventListener('error', (e) => {
             <div class="text-[9px] text-gray-500 font-black uppercase mb-1">${esc(l.nome)}</div>
             <h2 class="text-white font-black italic uppercase text-lg mb-2">Esta loja não será visitada hoje</h2>
             <p class="text-[12px] text-gray-300 mb-4">Escolha uma opção:</p>
-            <button data-act="semVisitaAbrir" data-id="${esc(l.id)}" class="w-full py-3 rounded-xl border border-red-600/60 text-red-400 text-[11px] font-black uppercase">Sem visita hoje (com motivo)</button>
+            <button data-act="semVisitaAbrir" data-id="${esc(l.id)}" class="w-full py-3 rounded-xl border border-red-600/60 text-red-400 text-[11px] font-black uppercase">Cancelar visita de hoje</button>
             <button data-act="adiarAbrir" data-id="${esc(l.id)}" class="w-full py-3 mt-2 rounded-xl border border-amber-500/60 text-amber-500 text-[11px] font-black uppercase">Adiar visita</button>
             <button data-act="semVisitaEscolhaFechar" class="w-full py-3 mt-2 text-[10px] font-black uppercase text-gray-500">Cancelar</button>
         </div>`;
@@ -2447,7 +2447,7 @@ document.addEventListener('error', (e) => {
                 let acao = '';
                 if (i.semHoje) acao = `<span class="px-2 py-1 rounded-md border border-red-600/50 text-red-400 text-[9px] font-bold uppercase whitespace-nowrap">Sem visita hoje</span>`;
                 else if (i.visitouHoje) acao = `<span class="px-3 py-2 rounded-xl border border-green-500/60 text-green-400 text-[10px] font-black uppercase">✓ Visitada hoje às ${i.visitouHoje.hora}</span>`;
-                else if (i.atendeHoje) acao = `<div class="flex flex-row gap-1.5 flex-nowrap"><button data-act="visitaRegistrar" data-id="${esc(l.id)}" class="px-2 py-1 rounded-md border border-amber-500/60 text-amber-500 text-[9px] font-bold uppercase whitespace-nowrap">Registrar visita</button>${solicitacaoPendente(l.id) ? `<span class="px-2 py-1 rounded-md border border-amber-500/60 text-amber-500 text-[9px] font-bold uppercase whitespace-nowrap">Aguardando aprovação</span>` : `<button data-act="semVisitaEscolha" data-id="${esc(l.id)}" class="px-2 py-1 rounded-md border border-red-600/50 text-red-400 text-[9px] font-bold uppercase whitespace-nowrap">Sem visita hoje</button><button data-act="adiarAbrir" data-id="${esc(l.id)}" class="px-2 py-1 rounded-md border border-gray-600 text-gray-300 text-[9px] font-bold uppercase whitespace-nowrap">Adiar visita</button>`}</div>`;
+                else if (i.atendeHoje) acao = `<div class="flex flex-row gap-1.5 flex-nowrap"><button data-act="visitaRegistrar" data-id="${esc(l.id)}" class="px-2 py-1 rounded-md border border-amber-500/60 text-amber-500 text-[9px] font-bold uppercase whitespace-nowrap">Registrar visita</button>${solicitacaoPendente(l.id) ? `<span class="px-2 py-1 rounded-md border border-amber-500/60 text-amber-500 text-[9px] font-bold uppercase whitespace-nowrap">Aguardando aprovação</span>` : `<button data-act="semVisitaEscolha" data-id="${esc(l.id)}" class="px-2 py-1 rounded-md border border-red-600/50 text-red-400 text-[9px] font-bold uppercase whitespace-nowrap">Sem visita</button>`}</div>`;
                 let aviso = '';
                 if (!i.dias.length) aviso = '<div class="text-[10px] text-gray-500 mt-2">Defina os dias de visita abaixo.</div>';
                 else if (!i.atendeHoje && i.proximo) {
