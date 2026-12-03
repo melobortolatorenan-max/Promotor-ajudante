@@ -55,7 +55,11 @@ module.exports = async (req, res) => {
     if (!promotores.length) return res.status(400).json({ erro: 'sem-promotores' });
 
     const n = quantidade(promotores.length);
-    const valor = valorAgencia(n, plano);
+    // VALOR_TESTE (variável na Vercel): quando existir, cobra esse valor em vez do calculado.
+    // Use só para testes reais em valor simbólico. Apague a variável para voltar ao valor normal.
+    const valorTeste = Number(process.env.VALOR_TESTE);
+    const valor = valorTeste > 0 ? valorTeste : valorAgencia(n, plano);
+    if (valorTeste > 0) console.warn('VALOR_TESTE ativo: cobrança de', valorTeste);
     const id = crypto.randomBytes(12).toString('hex');
     await db.collection('cobrancas').doc(id).set({
       agenciaUid: dec.uid, agenciaEmail, agenciaNome, plano, promotores, qtd: n, valor,
