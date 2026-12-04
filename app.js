@@ -17,7 +17,7 @@ document.addEventListener('error', (e) => {
         from "https://www.gstatic.com/firebasejs/10.14.1/firebase-messaging.js";
 
     /* ================= utilidades ================= */
-    const VERSAO_APP = 'v60';
+    const VERSAO_APP = 'v61';
     const elVersao = document.getElementById('versao-login'); if (elVersao) elVersao.textContent = VERSAO_APP;
     const API_BASE = 'https://promotor-ajudante.vercel.app';
     const SETORES = ['Bebidas', 'Doces', 'Higiene', 'Laticínios', 'Leites', 'Limpeza', 'Massas congeladas', 'Molhos', 'Pães', 'Salgadinhos', 'Temperos'];
@@ -1015,13 +1015,13 @@ document.addEventListener('error', (e) => {
         if (q.length < 2) { $('#busca-res').innerHTML = '<p class="text-gray-500 text-[11px]">Digite pelo menos 2 letras.</p>'; buscaHits = []; return; }
         const hits = [];
         lojas.forEach(l => { if ((l.nome || '').toLowerCase().includes(q)) hits.push({ t: 'Loja', n: l.nome, lojaId: l.id, marcaId: null }); });
-        produtos.forEach(p => { if ((p.nome || '').toLowerCase().includes(q) || (p.codigo && p.codigo === q)) hits.push({ t: 'Produto', n: p.nome, sub: nomeLoja(p.lojaId), lojaId: p.lojaId, marcaId: p.marcaId || null }); });
+        produtos.forEach(p => { if ((p.nome || '').toLowerCase().includes(q) || (p.codigo && p.codigo === q)) hits.push({ t: 'Produto', n: p.nome, sub: nomeLoja(p.lojaId), lojaId: p.lojaId, marcaId: p.marcaId || null, prodId: p.id }); });
         if (!hits.length && q.length >= 3) {
             const tol = q.length > 5 ? 2 : 1;
             const norm = (t) => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
             produtos.forEach(p => {
                 const palavras = norm(p.nome).split(/\s+/);
-                if (palavras.some(w => distancia(w.slice(0, norm(q).length), norm(q)) <= tol)) hits.push({ t: 'Produto', n: p.nome, sub: nomeLoja(p.lojaId), lojaId: p.lojaId, marcaId: p.marcaId });
+                if (palavras.some(w => distancia(w.slice(0, norm(q).length), norm(q)) <= tol)) hits.push({ t: 'Produto', n: p.nome, sub: nomeLoja(p.lojaId), lojaId: p.lojaId, marcaId: p.marcaId, prodId: p.id });
             });
         }
         buscaHits = hits.slice(0, 40);
@@ -1031,7 +1031,19 @@ document.addEventListener('error', (e) => {
         const h = buscaHits[i]; if (!h) return;
         buscaFechar();
         view.tab = 'l'; view.lojaId = h.lojaId; view.marcaId = h.marcaId;
+        view.destaque = h.prodId || null;
         desenhar(true);
+        setTimeout(destacarProduto, 200);
+    }
+    // rola até o produto escolhido na busca e acende a borda dourada por alguns segundos
+    function destacarProduto() {
+        const id = view.destaque; if (!id) return;
+        view.destaque = null;
+        const el = document.getElementById('prod-' + id); if (!el) return;
+        el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        el.style.transition = 'box-shadow .4s';
+        el.style.boxShadow = '0 0 0 2px #f59e0b, 0 0 18px rgba(245,158,11,.7)';
+        setTimeout(() => { el.style.boxShadow = ''; }, 3000);
     }
     function toggleContraste() {
         const ligado = localStorage.getItem('altoContraste') === '1';
@@ -2498,7 +2510,7 @@ ${(!l.endereco || enderecoEditando === l.id) ? `
                         const cor = d <= 0 ? 'text-red-500' : d <= 5 ? 'text-amber-500' : 'text-gray-500';
                         const rot = d < 0 ? 'vencido' : d === 0 ? 'hoje' : d === 1 ? 'amanhã' : `em ${d} d`;
                         return `
-                        <div class="flex justify-between items-center bg-gray-950/30 p-2 rounded-lg">
+                        <div id="prod-${esc(it.id)}" class="flex justify-between items-center bg-gray-950/30 p-2 rounded-lg">
                             <div class="text-white font-bold text-[11px] leading-tight">${fmt(it.data)} <span class="${cor} font-black uppercase text-[9px]">· ${rot}</span>
                                 <span class="text-gray-500 font-medium block">${it.semQtd ? 'Sem quantidade informada' : 'Qtd: ' + esc(it.qtd)}</span>
                             </div>
