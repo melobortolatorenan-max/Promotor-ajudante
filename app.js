@@ -1494,12 +1494,13 @@ document.addEventListener('error', (e) => {
         if (!infoDiaLoja(l).atendeHoje) return aviso('Hoje não é dia de atendimento desta loja.', { soConfirmar: true });
         const agora = new Date(), data = isoLocal(agora), hora = `${String(agora.getHours()).padStart(2, '0')}:${String(agora.getMinutes()).padStart(2, '0')}`;
         const gravar = () => addDoc(collection(db, 'users', uid, 'visitas'), { lojaId, lojaNome: l.nome, data, hora, criadoEm: serverTimestamp() })
-            .then(() => aviso(`Visita registrada em <b>${esc(l.nome)}</b> às ${hora}.`, { soConfirmar: true }))
+            .then((ref) => tarjaDesfazer(`Visita registrada em <b>${esc(l.nome)}</b> às ${hora}.`, () =>
+                deleteDoc(doc(db, 'users', uid, 'visitas', ref.id)).then(() => toast('Visita desfeita.')).catch(erroDb)))
             .catch(erroDb);
         if (visitas.some(v => v.lojaId === lojaId && v.data === data && !v.semVisita && !v.extra)) {
             return aviso(`Você já registrou visita nesta loja hoje. Registrar outra?`, { titulo: 'VISITA', okTexto: 'Registrar', ok: gravar });
         }
-        gravar();
+        aviso(`Registrar visita em <b>${esc(l.nome)}</b> às ${hora}?`, { titulo: 'CONFIRMAR VISITA', okTexto: 'Confirmar', ok: gravar });
     }
     // Situação da loja no dia: se já foi visitada hoje e se hoje é dia de atendimento
     function proximaVisitaTxt(l) {
@@ -2792,7 +2793,7 @@ ${(!l.endereco || enderecoEditando === l.id) ? `
     function popupMarcas() {
         const itens = [...marcasNomes().entries()].sort((x, y) => x[0].localeCompare(y[0], 'pt-BR'))
             .map(([nome, ls]) => `<div class="py-2 border-b border-gray-800"><div class="text-sm text-white font-bold">${esc(nome)}</div><div class="text-[11px] text-gray-400">Lojas: ${ls.map(esc).join(', ')}</div></div>`).join('');
-        abrirPopup('Marcas cadastradas', itens || '<div class="text-[12px] text-gray-500">Nenhuma marca cadastrada.</div>');
+        abrirPopup('Marcas cadastradas', (itens || '<div class="text-[12px] text-gray-500">Nenhuma marca cadastrada.</div>') + '<button data-act="unificarMarcasPerguntar" class="w-full py-3 mt-3 rounded-xl border border-amber-500/60 text-amber-500 text-[11px] font-black uppercase">Unificar marcas duplicadas</button>');
     }
     function popupLojas() {
         const itens = [...lojas].sort((x, y) => (x.nome || '').localeCompare(y.nome || '', 'pt-BR'))
@@ -2950,6 +2951,59 @@ ${(!l.endereco || enderecoEditando === l.id) ? `
         if (!janela) return aviso('Permita abrir janelas para gerar o PDF.', { soConfirmar: true });
         janela.document.write(html); janela.document.close();
         janela.focus(); setTimeout(() => janela.print(), 500);
+    }
+    // ---- Marcas: mesmo nome em todas as lojas (sem maiúsculas, acentos ou espaços extras) ----
+    const chaveMarca = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
+    function marcaCanonica(nome) {
+        const k = chaveMarca(nome);
+        const cont = {};
+        lojas.forEach(l => (l.marcas || []).forEach(m => { if (chaveMarca(m.nome) === k) cont[m.nome] = (cont[m.nome] || 0) + 1; }));
+        const nomes = Object.keys(cont).sort((x, y) => cont[y] - cont[x]);
+        return nomes[0] || String(nome || '').trim().replace(/\s+/g, ' ');
+    }
+    async function unificarMarcas() {
+        const cont = {};
+        lojas.forEach(l => (l.marcas || []).forEach(m => { const k = chaveMarca(m.nome); cont[k] = cont[k] || {}; cont[k][m.nome] = (cont[k][m.nome] || 0) + 1; }));
+        const cano = {};
+        Object.keys(cont).forEach(k => { cano[k] = Object.keys(cont[k]).sort((x, y) => cont[k][y] - cont[k][x])[0]; });
+        const trocaId = {};
+        let lojasMudadas = 0;
+        for (const l of lojas) {
+            const novas = [], porChave = {};
+            let mudou = false;
+            for (const m of (l.marcas || [])) {
+                const k = chaveMarca(m.nome);
+                if (porChave[k]) { trocaId[m.id] = porChave[k].id; mudou = true; continue; }
+                const nm = { id: m.id, nome: cano[k] };
+                if (nm.nome !== m.nome) mudou = true;
+                porChave[k] = nm; novas.push(nm);
+            }
+            if (mudou) { await updateDoc(refLoja(l.id), { marcas: novas }); lojasMudadas++; }
+        }
+        let prodMud = 0;
+        for (const p of produtos) {
+            if (p.marcaId && trocaId[p.marcaId]) { await updateDoc(doc(db, 'users', uid, 'produtos', p.id), { marcaId: trocaId[p.marcaId] }); prodMud++; }
+        }
+        let venMud = 0;
+        for (const v of vencidos) {
+            const k = chaveMarca(v.marcaNome);
+            if (k && cano[k] && v.marcaNome !== cano[k]) { await updateDoc(doc(db, 'users', uid, 'vencidos', v.id), { marcaNome: cano[k] }); venMud++; }
+        }
+        toast(`Marcas unificadas: ${lojasMudadas} loja(s), ${prodMud} produto(s), ${venMud} retirada(s).`);
+    }
+    function unificarMarcasPerguntar() {
+        aviso('Marcas com o mesmo nome (sem maiúsculas, acentos ou espaços extras) passam a ter um só nome em todas as lojas. Continuar?', { titulo: 'UNIFICAR MARCAS', okTexto: 'Unificar', ok: () => unificarMarcas() });
+    }
+    // ---- Visita: tarja que aparece por 5 segundos com a opção Desfazer ----
+    function tarjaDesfazer(texto, desfazer) {
+        document.getElementById('tarja-app')?.remove();
+        const t = document.createElement('div');
+        t.id = 'tarja-app';
+        t.className = 'fixed left-3 right-3 bottom-20 z-[120] flex items-center justify-between gap-3 bg-gray-900 border border-amber-500/60 rounded-xl px-4 py-3 text-sm text-white';
+        t.innerHTML = `<span>${texto}</span><button id="tarja-desfazer" class="text-amber-500 font-black uppercase text-[11px] whitespace-nowrap">Desfazer</button>`;
+        document.body.appendChild(t);
+        document.getElementById('tarja-desfazer').onclick = () => { t.remove(); desfazer(); };
+        setTimeout(() => t.remove(), 5000);
     }
     function htmlConta() {
         const ajudaBtn = `<div class="flex justify-end mb-1"><button data-act="ajudaPagina" data-p="${contaSub || 'menu'}" class="w-8 h-8 rounded-full border border-amber-500 text-amber-500 text-sm font-black">?</button></div>`;
@@ -3234,9 +3288,9 @@ ${(!l.endereco || enderecoEditando === l.id) ? `
             aviso(`NOVA MARCA EM <b>${esc(l.nome)}</b>:`, { input: '', cancel: restaurar, ok: n => {
                 if (!n) return restaurar();
                 const marcas = l.marcas || [];
-                const igual = marcas.find(m => m.nome.toLowerCase() === n.toLowerCase());
+                const igual = marcas.find(m => chaveMarca(m.nome) === chaveMarca(n));
                 if (igual) return refreshCampoMarca(lojaId, igual.id);
-                const nova = { id: 'm' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5), nome: n.slice(0, 60) };
+                const nova = { id: 'm' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5), nome: marcaCanonica(n).slice(0, 60) };
                 updateDoc(refLoja(l.id), { marcas: [...marcas, nova] }).catch(erroDb);
                 refreshCampoMarca(lojaId, nova.id, [nova]);
             }});
@@ -3247,8 +3301,8 @@ ${(!l.endereco || enderecoEditando === l.id) ? `
             aviso('NOME DA MARCA:', { input: '', ok: n => {
                 if (!n) return;
                 const marcas = l.marcas || [];
-                if (marcas.some(m => m.nome.toLowerCase() === n.toLowerCase())) return aviso('ESSA MARCA JÁ EXISTE NESTA LOJA.', { soConfirmar: true });
-                const nova = { id: 'm' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5), nome: n.slice(0, 60) };
+                if (marcas.some(m => chaveMarca(m.nome) === chaveMarca(n))) return aviso('ESSA MARCA JÁ EXISTE NESTA LOJA.', { soConfirmar: true });
+                const nova = { id: 'm' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5), nome: marcaCanonica(n).slice(0, 60) };
                 updateDoc(refLoja(l.id), { marcas: [...marcas, nova] }).catch(erroDb);
             }});
         },
@@ -3257,8 +3311,8 @@ ${(!l.endereco || enderecoEditando === l.id) ? `
             const marcas = l.marcas || [], m = marcas.find(x => x.id === d.marca); if (!m) return;
             aviso('EDITAR NOME DA MARCA:', { input: m.nome, ok: n => {
                 if (!n) return;
-                if (marcas.some(x => x.id !== m.id && x.nome.toLowerCase() === n.toLowerCase())) return aviso('ESSA MARCA JÁ EXISTE NESTA LOJA.', { soConfirmar: true });
-                updateDoc(refLoja(l.id), { marcas: marcas.map(x => x.id === m.id ? { ...x, nome: n.slice(0, 60) } : x) }).catch(erroDb);
+                if (marcas.some(x => x.id !== m.id && chaveMarca(x.nome) === chaveMarca(n))) return aviso('ESSA MARCA JÁ EXISTE NESTA LOJA.', { soConfirmar: true });
+                updateDoc(refLoja(l.id), { marcas: marcas.map(x => x.id === m.id ? { ...x, nome: marcaCanonica(n).slice(0, 60) } : x) }).catch(erroDb);
             }});
         },
         delMarca: (d) => {
@@ -3468,6 +3522,7 @@ ${(!l.endereco || enderecoEditando === l.id) ? `
         popupLojas: () => popupLojas(),
         popupProdutos: () => popupProdutos(),
         popupFechar: () => document.getElementById('pop-app')?.remove(),
+        unificarMarcasPerguntar: () => unificarMarcasPerguntar(),
         cepUsar: (d) => { const i = $('#l-endereco'); if (i) i.value = decodeURIComponent(d.texto); const box = $('#l-sugestoes'); if (box) box.innerHTML = ''; },
         relDia: (d) => relMarcasEscolha('dia'),
         relSemana: (d) => relMarcasEscolha('semana'),
