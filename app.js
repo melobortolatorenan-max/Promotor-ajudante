@@ -2863,6 +2863,50 @@ ${(!l.endereco || enderecoEditando === l.id) ? `
         janela.document.write(html); janela.document.close();
         janela.focus(); setTimeout(() => janela.print(), 300);
     }
+    // ---- Relatório de planograma: escolhe a loja e o formato (PDF ou CSV) ----
+    let planoRelLojaId = null;
+    function planoRelAbrirLojas() {
+        const botoes = [...lojas].sort((x, y) => (x.nome || '').localeCompare(y.nome || '', 'pt-BR'))
+            .map(l => `<button data-act="planoRelLoja" data-id="${esc(l.id)}" class="w-full py-3 mt-2 rounded-xl border border-gray-700 text-gray-200 text-sm font-bold">${esc(l.nome)}</button>`).join('');
+        abrirPopup('Planograma · escolha a loja', botoes || '<div class="text-[12px] text-gray-500">Nenhuma loja cadastrada.</div>');
+    }
+    function planoRelLoja(id) {
+        planoRelLojaId = id;
+        abrirPopup('Formato do relatório', `
+            <button data-act="planoRelGerar" data-f="pdf" class="w-full py-3 mt-2 rounded-xl bg-amber-500 text-black text-[11px] font-black uppercase">PDF (com as fotos)</button>
+            <button data-act="planoRelGerar" data-f="csv" class="w-full py-3 mt-2 rounded-xl border border-amber-500/60 text-amber-500 text-[11px] font-black uppercase">CSV (lista de datas)</button>`);
+    }
+    async function planoRelGerar(formato) {
+        document.getElementById('pop-app')?.remove();
+        const l = lojas.find(x => x.id === planoRelLojaId);
+        if (!l || !uid) return;
+        const snap = await getDocs(query(collection(db, 'users', uid, 'planogramas'), where('lojaId', '==', l.id)));
+        const fotos = snap.docs.map(d => ({ id: d.id, ...d.data() }))
+            .sort((x, y) => ((y.criadoEm && y.criadoEm.toMillis) ? y.criadoEm.toMillis() : 0) - ((x.criadoEm && x.criadoEm.toMillis) ? x.criadoEm.toMillis() : 0));
+        const marcas = (l.marcas || []).map(m => m.nome).join(', ') || 'Sem marca';
+        const dataDe = (f) => (f.criadoEm && f.criadoEm.toDate) ? dataBR(isoLocal(f.criadoEm.toDate())) : '';
+        if (formato === 'csv') {
+            const cel = (v) => { const t = String(v ?? '').replace(/"/g, '""'); return /[";\r\n]/.test(t) ? `"${t}"` : t; };
+            const linhas = [['PLANOGRAMA'], ['Loja', l.nome], ['Marcas', marcas], ['Total de fotos', fotos.length], [], ['Data da foto']];
+            fotos.forEach(f => linhas.push([dataDe(f)]));
+            const csv = '\ufeff' + linhas.map(r => r.map(cel).join(';')).join('\r\n');
+            const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+            const a = document.createElement('a'); a.href = URL.createObjectURL(blob);
+            a.download = 'Promotor Ajudante - planograma - ' + l.nome.replace(/[\/]/g, '-') + '.csv';
+            document.body.appendChild(a); a.click();
+            setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 4000);
+            return;
+        }
+        const blocos = fotos.map(f => `<div style="page-break-inside:avoid;margin-bottom:14px"><img src="${f.dataUrl}" style="width:100%;border:1px solid #ddd"><p style="font-size:11px;color:#555">${esc(dataDe(f))}</p></div>`).join('');
+        const html = `<!doctype html><html><head><meta charset="utf-8"><title>Planograma · ${esc(l.nome)}</title>
+            <style>body{font-family:Arial,sans-serif;color:#111;padding:20px}h1{font-size:18px;margin:0 0 4px}p{margin:0}</style></head><body>
+            <h1>Planograma · ${esc(l.nome)}</h1><p style="font-size:12px;color:#555">Marcas: ${esc(marcas)} · ${fotos.length} foto(s)${userInfo && userInfo.displayName ? ' · ' + esc(userInfo.displayName) : ''}</p>
+            <div style="margin-top:14px">${blocos || '<p>Nenhuma foto de planograma nesta loja.</p>'}</div></body></html>`;
+        const janela = window.open('', '_blank');
+        if (!janela) return aviso('Permita abrir janelas para gerar o PDF.', { soConfirmar: true });
+        janela.document.write(html); janela.document.close();
+        janela.focus(); setTimeout(() => janela.print(), 500);
+    }
     function htmlConta() {
         const ajudaBtn = `<div class="flex justify-end mb-1"><button data-act="ajudaPagina" data-p="${contaSub || 'menu'}" class="w-8 h-8 rounded-full border border-amber-500 text-amber-500 text-sm font-black">?</button></div>`;
         return htmlContaBase();
@@ -2896,6 +2940,7 @@ ${(!l.endereco || enderecoEditando === l.id) ? `
             ${htmlAcaoCard('Dia', 'Relatório do dia', 'Visitas, horários, cadastros e retiradas de hoje', 'relDia')}
             ${htmlAcaoCard('Semana', 'Relatório da semana', 'Tudo da semana até hoje, somado', 'relSemana')}
             ${htmlAcaoCard('Mês', 'Relatório do mês', 'Tudo do mês até hoje, somado', 'relMes')}
+            ${htmlAcaoCard('Planograma rel', 'Relatório de planograma', 'Escolha a loja e o formato (PDF ou CSV)', 'planoRelAbrirLojas')}
             ${htmlAcaoCard('Registros', 'Relatório de vencidos', `${vencMes().length} ${plural(vencMes().length, 'item retirado', 'itens retirados')} neste mês`, 'abrirRelVenc')}
             ${htmlAcaoCard('Dados', 'Exportar planilha', 'Produtos e vencidos em CSV', 'exportarDados')}
             ${htmlAcaoCard('Relatório', 'Relatório em PDF', 'Vencidos do mês para imprimir ou salvar', 'exportarPdf')}
@@ -3384,6 +3429,9 @@ ${(!l.endereco || enderecoEditando === l.id) ? `
         relMes: (d) => relMarcasEscolha('mes'),
         relMarcaEscolher: (d) => relMarcaEscolher(d.marca),
         relGerar: (d) => relGerar(d.f),
+        planoRelAbrirLojas: () => planoRelAbrirLojas(),
+        planoRelLoja: (d) => planoRelLoja(d.id),
+        planoRelGerar: (d) => planoRelGerar(d.f),
         agenciaPopup: () => { const ag = convitesRecebidos.find(c => c.status === 'aceito'); if (ag) abrirPopup('Agência vinculada', `<div class="text-white font-bold">${esc(ag.agenciaNome || 'Agência')}</div><div class="text-[11px] text-gray-400">${esc(ag.agenciaEmail || '')}</div>`); },
         resumoFechar: () => resumoFechar(),
         resumoMes: (d) => resumoMudarMes(Number(d.n)),
