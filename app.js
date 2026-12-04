@@ -2776,6 +2776,93 @@ ${(!l.endereco || enderecoEditando === l.id) ? `
             ${lista(faltam) || '<div class="text-[12px] text-gray-500">Nenhuma loja pendente.</div>'}
             ${sem.length ? `<div class="text-[11px] font-black text-gray-400 uppercase mt-4 mb-1">Sem visita hoje (${sem.length})</div>${lista(sem)}` : ''}`);
     }
+    // ---- Relatórios: dia, semana e mês, por marca (ou todas), em PDF ou CSV ----
+    let relEscolha = { periodo: 'dia', marca: 'todas' };
+    function relPeriodo(periodo) {
+        const hoje = new Date(), ate = isoLocal(hoje);
+        let de;
+        if (periodo === 'dia') de = ate;
+        else if (periodo === 'semana') { const w = hoje.getDay(), off = w === 0 ? -6 : 1 - w; const d = new Date(hoje); d.setDate(hoje.getDate() + off); de = isoLocal(d); }
+        else de = ate.slice(0, 7) + '-01';
+        return { de, ate };
+    }
+    function relDados(periodo, marca) {
+        const { de, ate } = relPeriodo(periodo);
+        const dentro = (iso) => !!iso && iso >= de && iso <= ate;
+        const nomeLoja = (id) => (lojas.find(x => x.id === id) || {}).nome || '';
+        const lojaDaMarca = (lojaId) => {
+            const l = lojas.find(x => x.id === lojaId); if (!l) return false;
+            return marca === 'todas' || (l.marcas || []).some(m => m.nome === marca);
+        };
+        const marcaOk = (nome) => marca === 'todas' || nome === marca;
+        const visitasR = visitas.filter(v => dentro(v.data) && lojaDaMarca(v.lojaId))
+            .sort((x, y) => (x.data + (x.hora || '')).localeCompare(y.data + (y.hora || '')))
+            .map(v => ({ data: dataBR(v.data), hora: v.hora || '', loja: nomeLoja(v.lojaId),
+                situacao: v.semVisita ? ('Sem visita' + (v.motivo ? ': ' + v.motivo : '')) : (v.extra ? 'Visita extra' : 'Visitada') }));
+        const produtosR = produtos.filter(p => {
+            const criado = p.criadoEm && p.criadoEm.toDate ? isoLocal(p.criadoEm.toDate()) : null;
+            return dentro(criado) && marcaOk(marcaDoProduto(p) || '');
+        }).map(p => { const criado = p.criadoEm.toDate(); return { data: dataBR(isoLocal(criado)), loja: nomeLoja(p.lojaId), marca: marcaDoProduto(p) || '', produto: p.nome || '', validade: dataBR(p.data || ''), qtd: p.semQtd ? '' : (p.qtd ?? '') }; });
+        const retiradasR = vencidos.filter(v => dentro(v.dataRetirada) && marcaOk(v.marcaNome || ''))
+            .map(v => ({ data: dataBR(v.dataRetirada), loja: nomeLoja(v.lojaId), marca: v.marcaNome || '', produto: v.nome || '', validade: dataBR(v.dataVenc || ''), qtd: v.qtd ?? '', motivo: v.motivo || '' }));
+        return { de, ate, visitas: visitasR, produtos: produtosR, retiradas: retiradasR };
+    }
+    function relTitulo() {
+        const nome = { dia: 'Relatório do dia', semana: 'Relatório da semana', mes: 'Relatório do mês' }[relEscolha.periodo];
+        return nome + ' · ' + (relEscolha.marca === 'todas' ? 'Todas as marcas' : relEscolha.marca);
+    }
+    function relMarcasEscolha(periodo) {
+        relEscolha = { periodo, marca: 'todas' };
+        const botao = (val, rot) => `<button data-act="relMarcaEscolher" data-marca="${encodeURIComponent(val)}" class="w-full py-3 mt-2 rounded-xl border ${val === 'todas' ? 'border-amber-500 text-amber-500' : 'border-gray-700 text-gray-200'} text-sm font-bold">${esc(rot)}</button>`;
+        const nomes = [...marcasNomes().keys()].sort((x, y) => x.localeCompare(y, 'pt-BR'));
+        abrirPopup('Escolha a marca', botao('todas', 'Todas as marcas') + nomes.map(m => botao(m, m)).join(''));
+    }
+    function relMarcaEscolher(marcaEnc) {
+        relEscolha.marca = decodeURIComponent(marcaEnc);
+        abrirPopup('Formato do relatório', `
+            <button data-act="relGerar" data-f="pdf" class="w-full py-3 mt-2 rounded-xl bg-amber-500 text-black text-[11px] font-black uppercase">PDF (para imprimir)</button>
+            <button data-act="relGerar" data-f="csv" class="w-full py-3 mt-2 rounded-xl border border-amber-500/60 text-amber-500 text-[11px] font-black uppercase">CSV (planilha)</button>`);
+    }
+    function relGerar(formato) {
+        const titulo = relTitulo();
+        const dados = relDados(relEscolha.periodo, relEscolha.marca);
+        document.getElementById('pop-app')?.remove();
+        if (formato === 'csv') return relBaixarCsv(titulo, dados);
+        return relImprimirPdf(titulo, dados);
+    }
+    function relBaixarCsv(titulo, d) {
+        const cel = (v) => { const t = String(v ?? '').replace(/"/g, '""'); return /[";\r\n]/.test(t) ? `"${t}"` : t; };
+        const linhas = [[titulo], ['Período', dataBR(d.de) + ' a ' + dataBR(d.ate)]];
+        linhas.push([], ['VISITAS'], ['Data', 'Hora', 'Loja', 'Situação']);
+        d.visitas.forEach(r => linhas.push([r.data, r.hora, r.loja, r.situacao]));
+        linhas.push([], ['PRODUTOS CADASTRADOS'], ['Data', 'Loja', 'Marca', 'Produto', 'Validade', 'Quantidade']);
+        d.produtos.forEach(r => linhas.push([r.data, r.loja, r.marca, r.produto, r.validade, r.qtd]));
+        linhas.push([], ['PRODUTOS RETIRADOS'], ['Data da retirada', 'Loja', 'Marca', 'Produto', 'Validade', 'Quantidade', 'Motivo']);
+        d.retiradas.forEach(r => linhas.push([r.data, r.loja, r.marca, r.produto, r.validade, r.qtd, r.motivo]));
+        linhas.push([], ['Total de visitas', d.visitas.length], ['Total de retiradas (unidades)', d.retiradas.reduce((s, r) => s + (Number(r.qtd) || 0), 0)]);
+        const csv = '\ufeff' + linhas.map(l => l.map(cel).join(';')).join('\r\n');
+        const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+        const a = document.createElement('a'); a.href = URL.createObjectURL(blob);
+        a.download = 'Promotor Ajudante - ' + titulo.replace(/[·\/]/g, '-') + '.csv';
+        document.body.appendChild(a); a.click();
+        setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 4000);
+    }
+    function relImprimirPdf(titulo, d) {
+        const tab = (cols, linhas, vazio) => `<table><thead><tr>${cols.map(c => `<th>${c}</th>`).join('')}</tr></thead><tbody>${linhas.map(l => `<tr>${l.map(x => `<td>${esc(String(x ?? ''))}</td>`).join('')}</tr>`).join('') || `<tr><td colspan="${cols.length}">${vazio}</td></tr>`}</tbody></table>`;
+        const totalQtd = d.retiradas.reduce((s, r) => s + (Number(r.qtd) || 0), 0);
+        const html = `<!doctype html><html><head><meta charset="utf-8"><title>${esc(titulo)}</title>
+            <style>body{font-family:Arial,sans-serif;color:#111;padding:20px}h1{font-size:18px;margin:0 0 4px}h2{font-size:14px;margin:18px 0 4px}p{font-size:12px;color:#555;margin:0}
+            table{width:100%;border-collapse:collapse;margin-top:6px;font-size:11px}th,td{border-bottom:1px solid #ddd;padding:5px;text-align:left}th{background:#f3f4f6}</style></head><body>
+            <h1>${esc(titulo)}</h1><p>Período: ${dataBR(d.de)} a ${dataBR(d.ate)} · Promotor Ajudante${userInfo && userInfo.displayName ? ' · ' + esc(userInfo.displayName) : ''}</p>
+            <h2>Visitas (${d.visitas.length})</h2>${tab(['Data', 'Hora', 'Loja', 'Situação'], d.visitas.map(r => [r.data, r.hora, r.loja, r.situacao]), 'Nenhuma visita no período.')}
+            <h2>Produtos cadastrados (${d.produtos.length})</h2>${tab(['Data', 'Loja', 'Marca', 'Produto', 'Validade', 'Qtd'], d.produtos.map(r => [r.data, r.loja, r.marca, r.produto, r.validade, r.qtd]), 'Nenhum produto cadastrado no período.')}
+            <h2>Produtos retirados (${d.retiradas.length})</h2>${tab(['Data', 'Loja', 'Marca', 'Produto', 'Validade', 'Qtd', 'Motivo'], d.retiradas.map(r => [r.data, r.loja, r.marca, r.produto, r.validade, r.qtd, r.motivo]), 'Nenhuma retirada no período.')}
+            <p style="margin-top:14px"><b>Total de retiradas: ${totalQtd} unidades</b></p></body></html>`;
+        const janela = window.open('', '_blank');
+        if (!janela) return aviso('Permita abrir janelas para gerar o PDF.', { soConfirmar: true });
+        janela.document.write(html); janela.document.close();
+        janela.focus(); setTimeout(() => janela.print(), 300);
+    }
     function htmlConta() {
         const ajudaBtn = `<div class="flex justify-end mb-1"><button data-act="ajudaPagina" data-p="${contaSub || 'menu'}" class="w-8 h-8 rounded-full border border-amber-500 text-amber-500 text-sm font-black">?</button></div>`;
         return htmlContaBase();
@@ -2806,6 +2893,9 @@ ${(!l.endereco || enderecoEditando === l.id) ? `
             <button data-act="excluirConta" class="w-full py-3 text-[10px] font-black text-red-500 uppercase">Excluir minha conta</button>`;
         if (contaSub === 'info') return `${voltar}
             <h2 class="text-amber-500 font-black italic uppercase text-lg mb-3">Relatórios</h2>
+            ${htmlAcaoCard('Dia', 'Relatório do dia', 'Visitas, horários, cadastros e retiradas de hoje', 'relDia')}
+            ${htmlAcaoCard('Semana', 'Relatório da semana', 'Tudo da semana até hoje, somado', 'relSemana')}
+            ${htmlAcaoCard('Mês', 'Relatório do mês', 'Tudo do mês até hoje, somado', 'relMes')}
             ${htmlAcaoCard('Registros', 'Relatório de vencidos', `${vencMes().length} ${plural(vencMes().length, 'item retirado', 'itens retirados')} neste mês`, 'abrirRelVenc')}
             ${htmlAcaoCard('Dados', 'Exportar planilha', 'Produtos e vencidos em CSV', 'exportarDados')}
             ${htmlAcaoCard('Relatório', 'Relatório em PDF', 'Vencidos do mês para imprimir ou salvar', 'exportarPdf')}
@@ -3289,6 +3379,11 @@ ${(!l.endereco || enderecoEditando === l.id) ? `
         popupLojas: () => popupLojas(),
         popupProdutos: () => popupProdutos(),
         popupFechar: () => document.getElementById('pop-app')?.remove(),
+        relDia: (d) => relMarcasEscolha('dia'),
+        relSemana: (d) => relMarcasEscolha('semana'),
+        relMes: (d) => relMarcasEscolha('mes'),
+        relMarcaEscolher: (d) => relMarcaEscolher(d.marca),
+        relGerar: (d) => relGerar(d.f),
         agenciaPopup: () => { const ag = convitesRecebidos.find(c => c.status === 'aceito'); if (ag) abrirPopup('Agência vinculada', `<div class="text-white font-bold">${esc(ag.agenciaNome || 'Agência')}</div><div class="text-[11px] text-gray-400">${esc(ag.agenciaEmail || '')}</div>`); },
         resumoFechar: () => resumoFechar(),
         resumoMes: (d) => resumoMudarMes(Number(d.n)),
