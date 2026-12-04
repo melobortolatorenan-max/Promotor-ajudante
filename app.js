@@ -2941,6 +2941,7 @@ ${(!l.endereco || enderecoEditando === l.id) ? `
             ${htmlAcaoCard('Semana', 'Relatório da semana', 'Tudo da semana até hoje, somado', 'relSemana')}
             ${htmlAcaoCard('Mês', 'Relatório do mês', 'Tudo do mês até hoje, somado', 'relMes')}
             ${htmlAcaoCard('Planograma rel', 'Relatório de planograma', 'Escolha a loja e o formato (PDF ou CSV)', 'planoRelAbrirLojas')}
+            <button data-act="contaSub" data-sub="sup" class="card-app w-full p-4 mb-3 flex items-center justify-between text-left"><div><div class="text-white font-black italic uppercase text-sm">Superiores e relatório</div><div class="text-gray-500 text-[11px]">Quem recebe o relatório semanal</div></div><i data-lucide="chevron-right" class="w-5 h-5 text-amber-500"></i></button>
             ${htmlAcaoCard('Registros', 'Relatório de vencidos', `${vencMes().length} ${plural(vencMes().length, 'item retirado', 'itens retirados')} neste mês`, 'abrirRelVenc')}
             ${htmlAcaoCard('Dados', 'Exportar planilha', 'Produtos e vencidos em CSV', 'exportarDados')}
             ${htmlAcaoCard('Relatório', 'Relatório em PDF', 'Vencidos do mês para imprimir ou salvar', 'exportarPdf')}
@@ -2956,7 +2957,6 @@ ${(!l.endereco || enderecoEditando === l.id) ? `
             <button data-act="notasAbrir" class="card-app p-4 mb-3 w-full text-left block"><div class="text-[9px] text-gray-500 font-black uppercase mb-1">Bloco de notas</div><p class="text-[12px] text-gray-300">Anote suas ideias. Ficam salvas por 12 horas.</p></button>
             ${menu('conta', 'Minha conta', 'Nome, plano, resumo do dia e rota')}
             ${menu('info', 'Relatórios', 'Vencidos, dia, semana, mês e planograma')}
-            ${menu('sup', 'Superiores e relatório', 'Quem recebe o relatório semanal')}
             ${menu('pref', 'Preferências', 'Texto, notificações, avaliação e ajuda')}
             <button data-act="novidades" class="card-app w-full p-4 mb-3 flex items-center justify-between text-left"><div><div class="text-white font-black italic uppercase text-sm">Novidades</div><div class="text-gray-500 text-[11px] mt-1">Veja as últimas atualizações do app</div></div><i data-lucide="chevron-right" class="w-5 h-5 text-amber-500"></i></button>
             <button data-act="abrirCap" class="card-app w-full p-4 mb-3 flex items-center justify-between text-left">
