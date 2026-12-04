@@ -2009,7 +2009,7 @@ document.addEventListener('error', (e) => {
                         <span class="text-3xl font-black text-amber-500">${feitas}</span>
                         <span class="text-3xl font-black text-gray-700">${faltam}</span>
                     </div>
-                    <div class="text-[9px] text-gray-500 mt-1">visitas realizadas de ${n} metas</div>
+                    <div class="text-[10px] text-gray-300 mt-1">${feitas} de ${n} visitas realizadas · faltam ${faltam}</div>
                 </div>
             </div>
             <div class="relative h-10 mt-4 mb-4">
@@ -2858,7 +2858,7 @@ ${(!l.endereco || enderecoEditando === l.id) ? `
     }
     function relMarcasEscolha(periodo) {
         relEscolha = { periodo, marca: 'todas' };
-        const botao = (val, rot) => `<button data-act="relMarcaEscolher" data-marca="${encodeURIComponent(val)}" class="w-full py-3 mt-2 rounded-xl border ${val === 'todas' ? 'border-amber-500 text-amber-500' : 'border-gray-700 text-gray-200'} text-sm font-bold">${esc(rot)}</button>`;
+        const botao = (val, rot) => `<button data-act="relMarcaEscolher" data-marca="${encodeURIComponent(val)}" class="w-full py-3 mt-2 rounded-xl border-2 ${val === 'todas' ? 'border-amber-500 text-amber-500 bg-amber-500/10' : 'border-amber-500/50 text-white bg-gray-900'} text-sm font-bold">${esc(rot)}</button>`;
         const nomes = [...marcasNomes().keys()].sort((x, y) => x.localeCompare(y, 'pt-BR'));
         abrirPopup('Escolha a marca', botao('todas', 'Todas as marcas') + nomes.map(m => botao(m, m)).join(''));
     }
@@ -2891,6 +2891,7 @@ ${(!l.endereco || enderecoEditando === l.id) ? `
         a.download = 'Promotor Ajudante - ' + titulo.replace(/[·\/]/g, '-') + '.csv';
         document.body.appendChild(a); a.click();
         setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 4000);
+        toast('Relatório CSV gerado. Confira a pasta de downloads.');
     }
     function relImprimirPdf(titulo, d) {
         const tab = (cols, linhas, vazio) => `<table><thead><tr>${cols.map(c => `<th>${c}</th>`).join('')}</tr></thead><tbody>${linhas.map(l => `<tr>${l.map(x => `<td>${esc(String(x ?? ''))}</td>`).join('')}</tr>`).join('') || `<tr><td colspan="${cols.length}">${vazio}</td></tr>`}</tbody></table>`;
@@ -2912,7 +2913,7 @@ ${(!l.endereco || enderecoEditando === l.id) ? `
     let planoRelLojaId = null;
     function planoRelAbrirLojas() {
         const botoes = [...lojas].sort((x, y) => (x.nome || '').localeCompare(y.nome || '', 'pt-BR'))
-            .map(l => `<button data-act="planoRelLoja" data-id="${esc(l.id)}" class="w-full py-3 mt-2 rounded-xl border border-gray-700 text-gray-200 text-sm font-bold">${esc(l.nome)}</button>`).join('');
+            .map(l => `<button data-act="planoRelLoja" data-id="${esc(l.id)}" class="w-full py-3 mt-2 rounded-xl border-2 border-amber-500/50 text-white bg-gray-900 text-sm font-bold">${esc(l.nome)}</button>`).join('');
         abrirPopup('Planograma · escolha a loja', botoes || '<div class="text-[12px] text-gray-500">Nenhuma loja cadastrada.</div>');
     }
     function planoRelLoja(id) {
@@ -2940,6 +2941,7 @@ ${(!l.endereco || enderecoEditando === l.id) ? `
             a.download = 'Promotor Ajudante - planograma - ' + l.nome.replace(/[\/]/g, '-') + '.csv';
             document.body.appendChild(a); a.click();
             setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 4000);
+            toast('Planograma CSV gerado. Confira a pasta de downloads.');
             return;
         }
         const blocos = fotos.map(f => `<div style="page-break-inside:avoid;margin-bottom:14px"><img src="${f.dataUrl}" style="width:100%;border:1px solid #ddd"><p style="font-size:11px;color:#555">${esc(dataDe(f))}</p></div>`).join('');
@@ -3038,7 +3040,7 @@ ${(!l.endereco || enderecoEditando === l.id) ? `
             ${htmlAcaoCard('Dia', 'Relatório do dia', 'Visitas, horários, cadastros e retiradas de hoje', 'relDia')}
             ${htmlAcaoCard('Semana', 'Relatório da semana', 'Tudo da semana até hoje, somado', 'relSemana')}
             ${htmlAcaoCard('Mês', 'Relatório do mês', 'Tudo do mês até hoje, somado', 'relMes')}
-            ${htmlAcaoCard('Planograma rel', 'Relatório de planograma', 'Escolha a loja e o formato (PDF ou CSV)', 'planoRelAbrirLojas')}
+            ${htmlAcaoCard('Planograma', 'Relatório de planograma', 'Escolha a loja e o formato (PDF ou CSV)', 'planoRelAbrirLojas')}
             <button data-act="contaSub" data-sub="sup" class="card-app w-full p-4 mb-3 flex items-center justify-between text-left"><div><div class="text-white font-black italic uppercase text-sm">Superiores e relatório</div><div class="text-gray-500 text-[11px]">Quem recebe o relatório semanal</div></div><i data-lucide="chevron-right" class="w-5 h-5 text-amber-500"></i></button>
             ${htmlAcaoCard('Registros', 'Relatório de vencidos', `${vencMes().length} ${plural(vencMes().length, 'item retirado', 'itens retirados')} neste mês`, 'abrirRelVenc')}
             ${htmlAcaoCard('Dados', 'Exportar planilha', 'Produtos e vencidos em CSV', 'exportarDados')}
