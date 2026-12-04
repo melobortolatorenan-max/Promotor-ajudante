@@ -2726,6 +2726,56 @@ ${(!l.endereco || enderecoEditando === l.id) ? `
         sup: 'Aqui você vê quem recebe o seu relatório da semana e pode enviar ou configurar.',
         pref: 'Aqui você muda o tamanho do texto, as notificações e outras opções. Também tem termos e sair da conta.',
     };
+    // ---- Minha conta: pop-ups de marcas, lojas, produtos e rota do dia ----
+    function marcasNomes() {
+        const m = new Map();
+        lojas.forEach(l => (l.marcas || []).forEach(x => { if (!m.has(x.nome)) m.set(x.nome, []); m.get(x.nome).push(l.nome); }));
+        return m;
+    }
+    function abrirPopup(titulo, corpo) {
+        document.getElementById('pop-app')?.remove();
+        const ov = document.createElement('div');
+        ov.id = 'pop-app';
+        ov.className = 'fixed inset-0 z-[96] bg-black/90 flex items-center justify-center p-4';
+        ov.innerHTML = `<div class="w-full max-w-sm card-app p-5" style="max-height:80vh;overflow-y:auto">
+            <div class="text-amber-500 font-black italic uppercase text-lg mb-3">${titulo}</div>
+            ${corpo}
+            <button data-act="popupFechar" class="w-full py-3 mt-4 rounded-xl border border-amber-500/60 text-amber-500 text-[11px] font-black uppercase">Fechar</button>
+        </div>`;
+        document.body.appendChild(ov);
+        ov.addEventListener('click', (e) => { if (e.target === ov) ov.remove(); });
+    }
+    function popupMarcas() {
+        const itens = [...marcasNomes().entries()].sort((x, y) => x[0].localeCompare(y[0], 'pt-BR'))
+            .map(([nome, ls]) => `<div class="py-2 border-b border-gray-800"><div class="text-sm text-white font-bold">${esc(nome)}</div><div class="text-[11px] text-gray-400">Lojas: ${ls.map(esc).join(', ')}</div></div>`).join('');
+        abrirPopup('Marcas cadastradas', itens || '<div class="text-[12px] text-gray-500">Nenhuma marca cadastrada.</div>');
+    }
+    function popupLojas() {
+        const itens = [...lojas].sort((x, y) => (x.nome || '').localeCompare(y.nome || '', 'pt-BR'))
+            .map(l => `<div class="py-2 border-b border-gray-800"><div class="text-sm text-white font-bold">${esc(l.nome)}</div><div class="text-[11px] text-gray-400">Marcas: ${(l.marcas || []).map(x => esc(x.nome)).join(', ') || 'nenhuma'}</div></div>`).join('');
+        abrirPopup('Lojas cadastradas', itens || '<div class="text-[12px] text-gray-500">Nenhuma loja cadastrada.</div>');
+    }
+    function popupProdutos() {
+        const itens = [...produtos].sort((x, y) => (x.nome || '').localeCompare(y.nome || '', 'pt-BR'))
+            .map(p => { const l = lojas.find(x => x.id === p.lojaId); return `<div class="py-2 border-b border-gray-800"><div class="text-sm text-white font-bold">${esc(p.nome || '')}</div><div class="text-[11px] text-gray-400">${esc(marcaDoProduto(p) || '')}${l ? ' · ' + esc(l.nome) : ''}</div></div>`; }).join('');
+        abrirPopup('Produtos cadastrados', itens || '<div class="text-[12px] text-gray-500">Nenhum produto cadastrado.</div>');
+    }
+    function popupRota() {
+        const hoje = isoLocal(new Date());
+        const previstas = previstasDoDia(hoje);
+        const feita = (l) => visitas.some(v => v.lojaId === l.id && v.data === hoje && !v.semVisita && !v.extra);
+        const semHoje = (l) => visitas.some(v => v.lojaId === l.id && v.data === hoje && v.semVisita);
+        const atendidas = previstas.filter(feita);
+        const faltam = previstas.filter(l => !feita(l) && !semHoje(l));
+        const sem = previstas.filter(semHoje);
+        const lista = (arr) => arr.map(l => `<div class="text-sm text-gray-200 py-1">${esc(l.nome)}</div>`).join('');
+        abrirPopup('Rota do dia', `
+            <div class="text-[11px] font-black text-green-400 uppercase mb-1">Atendidas (${atendidas.length})</div>
+            ${lista(atendidas) || '<div class="text-[12px] text-gray-500">Nenhuma ainda.</div>'}
+            <div class="text-[11px] font-black text-red-400 uppercase mt-4 mb-1">Faltam (${faltam.length})</div>
+            ${lista(faltam) || '<div class="text-[12px] text-gray-500">Nenhuma loja pendente.</div>'}
+            ${sem.length ? `<div class="text-[11px] font-black text-gray-400 uppercase mt-4 mb-1">Sem visita hoje (${sem.length})</div>${lista(sem)}` : ''}`);
+    }
     function htmlConta() {
         const ajudaBtn = `<div class="flex justify-end mb-1"><button data-act="ajudaPagina" data-p="${contaSub || 'menu'}" class="w-8 h-8 rounded-full border border-amber-500 text-amber-500 text-sm font-black">?</button></div>`;
         return htmlContaBase();
@@ -2741,10 +2791,21 @@ ${(!l.endereco || enderecoEditando === l.id) ? `
                 <div class="text-gray-400 text-xs truncate">${esc(userInfo && userInfo.email)}</div>
             </div>
             ${htmlPlano()}
+            ${(() => { const ag = convitesRecebidos.find(c => c.status === 'aceito'); return ag ? htmlAcaoCard('Agencia', 'Agência vinculada', esc(ag.agenciaNome || 'Agência') + ' · promotores', 'agenciaPopup') : ''; })()}
+            <div class="text-[9px] text-gray-500 font-black uppercase mt-4 mb-2">Resumo da conta</div>
+            ${htmlAcaoCard('Marcas', 'Marcas cadastradas', marcasNomes().size + ' ' + plural(marcasNomes().size, 'marca', 'marcas'), 'popupMarcas')}
+            ${htmlAcaoCard('Lojas', 'Lojas cadastradas', lojas.length + ' ' + plural(lojas.length, 'loja', 'lojas'), 'popupLojas')}
+            ${htmlAcaoCard('Produtos', 'Produtos cadastrados', produtos.length + ' ' + plural(produtos.length, 'produto', 'produtos'), 'popupProdutos')}
+            <div class="text-[9px] text-gray-500 font-black uppercase mt-4 mb-2">Rota e dia</div>
+            ${htmlAcaoCard('Rota', 'Rota do dia', 'Lojas atendidas e as que faltam hoje', 'rotaPopup')}
             ${htmlAcaoCard('Resumo', 'Resumo do dia', 'Retiradas e cadastros por dia', 'resumoAbrir')}
-            ${htmlAcaoCard('Rota', 'Rota do dia', 'Ordem das lojas de hoje, pela distância', 'abrirRota')}`;
+            <div class="text-[9px] text-gray-500 font-black uppercase mt-4 mb-2">Documentos e conta</div>
+            <button data-act="legal" data-aba="termos" class="card-app w-full p-4 mb-3 text-left"><div class="text-white font-black italic uppercase text-sm">Termo de uso</div></button>
+            <button data-act="legal" data-aba="privacidade" class="card-app w-full p-4 mb-3 text-left"><div class="text-white font-black italic uppercase text-sm">Política de privacidade</div></button>
+            <button data-act="redefinirAbrir" class="card-app w-full p-4 mb-3 text-left"><div class="text-white font-black italic uppercase text-sm">Redefinir senha</div></button>
+            <button data-act="excluirConta" class="w-full py-3 text-[10px] font-black text-red-500 uppercase">Excluir minha conta</button>`;
         if (contaSub === 'info') return `${voltar}
-            <h2 class="text-amber-500 font-black italic uppercase text-lg mb-3">Informativos e lojas</h2>
+            <h2 class="text-amber-500 font-black italic uppercase text-lg mb-3">Relatórios</h2>
             ${htmlAcaoCard('Registros', 'Relatório de vencidos', `${vencMes().length} ${plural(vencMes().length, 'item retirado', 'itens retirados')} neste mês`, 'abrirRelVenc')}
             ${htmlAcaoCard('Dados', 'Exportar planilha', 'Produtos e vencidos em CSV', 'exportarDados')}
             ${htmlAcaoCard('Relatório', 'Relatório em PDF', 'Vencidos do mês para imprimir ou salvar', 'exportarPdf')}
@@ -3223,6 +3284,12 @@ ${(!l.endereco || enderecoEditando === l.id) ? `
             );
         },
         abrirRota: () => { location.href = 'rota.html'; },
+        rotaPopup: () => popupRota(),
+        popupMarcas: () => popupMarcas(),
+        popupLojas: () => popupLojas(),
+        popupProdutos: () => popupProdutos(),
+        popupFechar: () => document.getElementById('pop-app')?.remove(),
+        agenciaPopup: () => { const ag = convitesRecebidos.find(c => c.status === 'aceito'); if (ag) abrirPopup('Agência vinculada', `<div class="text-white font-bold">${esc(ag.agenciaNome || 'Agência')}</div><div class="text-[11px] text-gray-400">${esc(ag.agenciaEmail || '')}</div>`); },
         resumoFechar: () => resumoFechar(),
         resumoMes: (d) => resumoMudarMes(Number(d.n)),
         resumoDia: (d) => resumoRender(d.dia),
