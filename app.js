@@ -543,7 +543,39 @@ document.addEventListener('error', (e) => {
                 info = { nome: pr.nome, setor: pr.setor || null, marcaNome: m ? m.nome : null };
             }
         }
+        if (!info) { const off = await buscarOpenFoodFacts(cod); if (off) info = off; }
         preencherPorCodigo(info || {}, cod);
+    }
+    // Open Food Facts: nome e marca pelo código de barras (quando o produto está no banco deles)
+    async function buscarOpenFoodFacts(cod) {
+        try {
+            const r = await fetch('https://world.openfoodfacts.org/api/v2/product/' + encodeURIComponent(cod) + '.json?fields=product_name,brands', { headers: { Accept: 'application/json' } });
+            if (!r.ok) return null;
+            const j = await r.json();
+            if (j.status !== 1 || !j.product) return null;
+            const nome = String(j.product.product_name || '').trim();
+            if (!nome) return null;
+            const marca = String(j.product.brands || '').split(',')[0].trim();
+            return { nome, setor: null, marcaNome: marca || null };
+        } catch (e) { return null; }
+    }
+    // Brasil API: endereço pelo CEP digitado no campo de endereço da loja
+    let timerCep = null;
+    function checarCep(texto) {
+        const cep = String(texto || '').replace(/\D/g, '');
+        if (cep.length !== 8) return;
+        clearTimeout(timerCep);
+        timerCep = setTimeout(() => buscarCep(cep), 400);
+    }
+    async function buscarCep(cep) {
+        const box = $('#l-sugestoes'); if (!box) return;
+        try {
+            const r = await fetch('https://brasilapi.com.br/api/cep/v2/' + cep);
+            if (!r.ok) { box.innerHTML = '<div class="text-[11px] text-gray-500">CEP não encontrado. Digite o endereço.</div>'; return; }
+            const j = await r.json();
+            const texto = [j.street, j.neighborhood, (j.city || '') + (j.state ? '/' + j.state : '')].filter(Boolean).join(', ');
+            box.innerHTML = `<button data-act="cepUsar" data-texto="${encodeURIComponent(texto)}" class="w-full text-left p-3 rounded-xl border border-green-700 text-green-300 text-[12px]">${esc(texto)}<div class="text-[9px] text-gray-500 mt-1">Encontrado pelo CEP · toque para usar</div></button>`;
+        } catch (e) { box.innerHTML = '<div class="text-[11px] text-gray-500">Não consegui consultar o CEP agora.</div>'; }
     }
     // Motivo obrigatório quando a validade é posterior à data da retirada (produto retirado antes de vencer)
     function atualizarMotivoObrigatorio() {
@@ -3436,6 +3468,7 @@ ${(!l.endereco || enderecoEditando === l.id) ? `
         popupLojas: () => popupLojas(),
         popupProdutos: () => popupProdutos(),
         popupFechar: () => document.getElementById('pop-app')?.remove(),
+        cepUsar: (d) => { const i = $('#l-endereco'); if (i) i.value = decodeURIComponent(d.texto); const box = $('#l-sugestoes'); if (box) box.innerHTML = ''; },
         relDia: (d) => relMarcasEscolha('dia'),
         relSemana: (d) => relMarcasEscolha('semana'),
         relMes: (d) => relMarcasEscolha('mes'),
@@ -3547,7 +3580,7 @@ ${(!l.endereco || enderecoEditando === l.id) ? `
         }
         if (e.target.id === 'pd') atualizarMotivoObrigatorio();
         if (e.target.id === 'f-setor') { filtroSetor = e.target.value; desenhar(false); }
-        if (e.target.id === 'l-endereco') agendarSugestoes(e.target.value);
+        if (e.target.id === 'l-endereco') { agendarSugestoes(e.target.value); checarCep(e.target.value); }
         // código digitado à mão: busca nome, marca e setor, como na leitura pela câmera
         if (e.target.id === 'pcod') {
             const cod = String(e.target.value || '').replace(/[^0-9A-Za-z]/g, '');
