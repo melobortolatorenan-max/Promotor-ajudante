@@ -2756,13 +2756,20 @@ ${(!l.endereco || enderecoEditando === l.id) ? `
         if (contaSub === 'pref') return `${voltar}${htmlContaCompleta()}`;
         return `
             <h2 class="text-amber-500 font-black italic uppercase text-lg mb-4">Configurações</h2>
-            <button data-act="notasAbrir" class="card-app p-4 mb-3 w-full text-left block"><div class="text-[9px] text-gray-500 font-black uppercase mb-1">Bloco de notas</div><p class="text-[12px] text-gray-300">Anote suas ideias. Ficam salvas por 12 horas.</p></button>
             ${htmlAcaoCard('Produtos', 'Código de barras cadastrados', produtos.filter(p => p.codigo).length + ' códigos', 'codigosAbrir')}
+            <button data-act="notasAbrir" class="card-app p-4 mb-3 w-full text-left block"><div class="text-[9px] text-gray-500 font-black uppercase mb-1">Bloco de notas</div><p class="text-[12px] text-gray-300">Anote suas ideias. Ficam salvas por 12 horas.</p></button>
             ${menu('conta', 'Minha conta', 'Nome, plano, resumo do dia e rota')}
-            ${menu('info', 'Informativos e lojas', 'Vencidos, planilha, PDF e planograma')}
+            ${menu('info', 'Relatórios', 'Vencidos, dia, semana, mês e planograma')}
             ${menu('sup', 'Superiores e relatório', 'Quem recebe o relatório semanal')}
-            ${menu('pref', 'Preferências e ajuda', 'Notificações, texto, avaliação e conta')}
-            <button data-act="novidades" class="card-app w-full p-4 mb-3 flex items-center justify-between text-left"><div><div class="text-white font-black italic uppercase text-sm">Novidades</div><div class="text-gray-500 text-[11px] mt-1">Veja as últimas atualizações do app</div></div><i data-lucide="chevron-right" class="w-5 h-5 text-amber-500"></i></button>`;
+            ${menu('pref', 'Preferências', 'Texto, notificações, avaliação e ajuda')}
+            <button data-act="novidades" class="card-app w-full p-4 mb-3 flex items-center justify-between text-left"><div><div class="text-white font-black italic uppercase text-sm">Novidades</div><div class="text-gray-500 text-[11px] mt-1">Veja as últimas atualizações do app</div></div><i data-lucide="chevron-right" class="w-5 h-5 text-amber-500"></i></button>
+            <button data-act="abrirCap" class="card-app w-full p-4 mb-3 flex items-center justify-between text-left">
+                <div class="flex items-center gap-3">
+                    <span class="text-amber-500"><i data-lucide="headset" class="w-7 h-7"></i></span>
+                    <div><div class="text-white font-black italic uppercase text-sm">CAP</div><div class="text-gray-500 text-[11px]">Central de Atendimento ao Promotor</div></div>
+                </div>
+                <i data-lucide="chevron-right" class="w-5 h-5 text-amber-500"></i>
+            </button>`;
     }
 
     function htmlContaCompleta() {
@@ -2825,13 +2832,6 @@ ${(!l.endereco || enderecoEditando === l.id) ? `
                     ? `Você será avisado <b class="text-amber-500">${diasAviso.length === 1 ? diasAviso[0] + (diasAviso[0] === 1 ? ' dia' : ' dias') : diasAviso.slice(0, -1).join(', ') + ' e ' + diasAviso[diasAviso.length - 1] + ' dias'}</b> antes do vencimento e também no dia do vencimento.`
                     : 'Nenhum dia selecionado: você receberá só o aviso no dia do vencimento.'}</p>
             </div>
-            <button data-act="abrirCap" class="card-app w-full p-4 mb-3 flex items-center justify-between text-left">
-                <div class="flex items-center gap-3">
-                    <span class="text-amber-500"><i data-lucide="headset" class="w-7 h-7"></i></span>
-                    <div><div class="text-white font-black italic uppercase text-sm">CAP</div><div class="text-gray-500 text-[11px]">Central de Atendimento ao Promotor</div></div>
-                </div>
-                <i data-lucide="chevron-right" class="w-5 h-5 text-amber-500"></i>
-            </button>
             <button data-act="toggleContraste" class="w-full py-3 text-[10px] font-black text-gray-400 uppercase">Alto contraste: ${localStorage.getItem('altoContraste') === '1' ? 'ligado' : 'desligado'}</button>
             
             <button data-act="desfazerUltimo" class="w-full py-3 text-[10px] font-black text-gray-400 uppercase">Desfazer último cadastro</button>
