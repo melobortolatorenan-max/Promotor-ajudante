@@ -1629,11 +1629,18 @@ document.addEventListener('error', (e) => {
         return view.tab;
     }
     function criarAjudaGlobal() {
-        const btn = document.createElement('button');
-        btn.id = 'ajuda-global';
-        btn.setAttribute('aria-label', 'Como funciona esta página');
-        btn.textContent = '?';
-        btn.setAttribute('style', 'position:fixed;right:16px;bottom:calc(104px + env(safe-area-inset-bottom));top:auto;z-index:300;width:34px;height:34px;border-radius:9999px;border:2px solid #f59e0b;background:#111827;color:#f59e0b;font-weight:900;font-size:16px;line-height:1;display:flex;align-items:center;justify-content:center;padding:0;box-shadow:0 4px 16px rgba(0,0,0,.6)');
+        // O botão "?" fica no cabeçalho, abaixo da lupa — não flutua mais sobre o
+        // conteúdo (o FAB embaixo atrapalhava os botões e cards). Se o index.html
+        // em cache ainda não tiver o botão no cabeçalho, cria o flutuante antigo.
+        let btn = document.getElementById('ajuda-global');
+        if (!btn) {
+            btn = document.createElement('button');
+            btn.id = 'ajuda-global';
+            btn.setAttribute('aria-label', 'Como funciona esta página');
+            btn.textContent = '?';
+            btn.setAttribute('style', 'position:fixed;right:16px;bottom:calc(104px + env(safe-area-inset-bottom));top:auto;z-index:300;width:34px;height:34px;border-radius:9999px;border:2px solid #f59e0b;background:#111827;color:#f59e0b;font-weight:900;font-size:16px;line-height:1;display:flex;align-items:center;justify-content:center;padding:0;box-shadow:0 4px 16px rgba(0,0,0,.6)');
+            document.body.appendChild(btn);
+        }
         const painel = document.createElement('div');
         painel.id = 'ajuda-painel';
         painel.setAttribute('style', 'display:none;position:fixed;left:12px;right:12px;top:76px;z-index:301;background:#111827;border:1px solid #f59e0b;border-radius:16px;padding:14px;color:#e5e7eb;font-size:15px;line-height:1.5');
@@ -1644,7 +1651,7 @@ document.addEventListener('error', (e) => {
             painel.style.display = 'block';
         };
         painel.querySelector('#ajuda-fechar').onclick = () => { painel.style.display = 'none'; };
-        document.body.append(btn, painel);
+        document.body.appendChild(painel);
     }
     criarAjudaGlobal();
 
