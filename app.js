@@ -2432,13 +2432,13 @@ document.addEventListener('error', (e) => {
             ${convitesPendentes().length ? `<button data-act="verConvites" class="w-full mb-3 p-3 rounded-2xl border border-amber-500 text-amber-500 text-[11px] font-black uppercase">Você tem ${convitesPendentes().length} convite(s) de agência · ver</button>` : ''}
             ${htmlResumoTopo()}
             <div class="grid grid-cols-2 gap-3 mb-6">
-                <div class="p-3 rounded-2xl text-center" style="background:#ffffff;border:1px solid #f59e0b">
+                <div class="card-resumo p-3 rounded-2xl text-center" style="border:1px solid #f59e0b">
                     <div class="text-xl font-black text-amber-500">${lojas.length}</div>
-                    <div class="text-[11px] font-black uppercase" style="color:#111827">Lojas</div>
+                    <div class="card-resumo-rotulo text-[11px] font-black uppercase">Lojas</div>
                 </div>
-                <div class="p-3 rounded-2xl text-center" style="background:#ffffff;border:1px solid #f59e0b">
+                <div class="card-resumo p-3 rounded-2xl text-center" style="border:1px solid #f59e0b">
                     <div class="text-xl font-black text-red-500">${alertas.length}</div>
-                    <div class="text-[11px] font-black uppercase" style="color:#111827">Alertas</div>
+                    <div class="card-resumo-rotulo text-[11px] font-black uppercase">Alertas</div>
                 </div>
             </div>
             ${blocos || '<div class="opacity-20 text-center py-10 uppercase font-black text-xs">Sem alertas</div>'}`;

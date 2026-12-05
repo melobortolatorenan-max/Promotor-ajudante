@@ -126,6 +126,9 @@ html.tema-claro [style*="background:#000"], html.tema-claro [style*="background:
    vira #111827 — texto escuro sobre fundo escuro ficava invisível. No claro a caixa
    passa a ser branca com borda clara; no escuro continua azul-marinho. */
 html.tema-claro #modal-container > div { background:#ffffff !important; border-color:#e5e7eb !important; }
+/* cards LOJAS/ALERTAS: brancos no claro, pretos no escuro (contorno laranja nos dois) */
+html.tema-claro .card-resumo { background:#ffffff !important; }
+html.tema-claro .card-resumo .card-resumo-rotulo { color:#111827 !important; }
 </style>
 <style id="tema-v2-css">
 /* v2 — modo escuro EXPLÍCITO (não só "ausência de tema-claro"): vale mesmo que um
@@ -136,6 +139,8 @@ html.tema-claro { color-scheme: light; }
 html:not(.tema-claro) { color-scheme: dark; }
 html:not(.tema-claro) body, html:not(.tema-claro) #corpo, html:not(.tema-claro) section.secao, html:not(.tema-claro) header, html:not(.tema-claro) #tela-auth, html:not(.tema-claro) #tela-carregando { background: #000000 !important; color: #ffffff !important; }
 html:not(.tema-claro) .card-app, html:not(.tema-claro) .card { background: #111827 !important; border-color: #1f2937 !important; }
+html:not(.tema-claro) .card-resumo { background: #000000 !important; }
+html:not(.tema-claro) .card-resumo .card-resumo-rotulo { color: #ffffff !important; }
 html:not(.tema-claro) .bg-black, html:not(.tema-claro) .bg-gray-950 { background-color: #000000 !important; }
 html:not(.tema-claro) .bg-gray-900 { background-color: #111827 !important; }
 html:not(.tema-claro) .bg-gray-800 { background-color: #1f2937 !important; }
