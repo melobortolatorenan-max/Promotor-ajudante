@@ -2455,11 +2455,10 @@ document.addEventListener('error', (e) => {
         const itens = lojas.map(l => {
             const qtd = produtos.filter(p => p.lojaId === l.id).length;
             return `
-            <div class="card-app p-3 mb-2 flex justify-between items-center">
+            <div class="card-app p-3 mb-2 flex justify-between items-center" data-loja-id="${esc(l.id)}">
                 <div class="flex items-center gap-3 overflow-hidden">
-                    <div class="flex flex-col gap-1.5 border-r border-gray-800 pr-3">
-                        <button data-act="moverLoja" data-id="${esc(l.id)}" data-dir="-1" class="text-gray-600 active:text-amber-500" aria-label="Subir"><i data-lucide="circle-arrow-up" class="w-4 h-4"></i></button>
-                        <button data-act="moverLoja" data-id="${esc(l.id)}" data-dir="1" class="text-gray-600 active:text-amber-500" aria-label="Descer"><i data-lucide="circle-arrow-down" class="w-4 h-4"></i></button>
+                    <div class="alca-arrastar flex items-center justify-center border-r border-gray-800 pr-3" data-id="${esc(l.id)}" role="button" aria-label="Arrastar para reordenar" style="touch-action:none;cursor:grab">
+                        <i data-lucide="grip-vertical" class="w-5 h-5 text-gray-600"></i>
                     </div>
                     <div class="flex items-center gap-2 truncate cursor-pointer" data-act="verLoja" data-id="${esc(l.id)}">
                         <div class="truncate">
@@ -2477,6 +2476,72 @@ document.addEventListener('error', (e) => {
         }).join('');
         return `<button data-act="addLoja" class="btn-amarelo mb-4 shadow-lg shadow-amber-500/10 text-[10px]">+ NOVA LOJA</button>${itens}`;
     }
+
+    // ---- Reordenar lojas arrastando pela alça (substitui as setas) ----
+    // Pointer Events (mouse e toque) com um único listener em document, que
+    // sobrevive aos re-renders do desenhar. Só a alça inicia o arraste, por
+    // isso rolar a lista e tocar no resto do card continuam normais.
+    let arrasteLoja = null;
+    let suprimirCliqueAposArraste = false;
+    function arrasteLojaLimpar() {
+        if (!arrasteLoja) return;
+        arrasteLoja.cards.forEach(c => { c.style.transform = ''; c.style.transition = ''; c.style.zIndex = ''; c.style.opacity = ''; });
+        document.body.style.userSelect = '';
+        arrasteLoja = null;
+    }
+    function arrasteLojaAplicar(dy) {
+        const a = arrasteLoja; if (!a) return;
+        const n = a.cards.length;
+        const destino = Math.max(0, Math.min(n - 1, a.indice + Math.round(dy / a.passo)));
+        a.destino = destino;
+        a.cards.forEach((c, i) => {
+            if (c === a.card) { c.style.transform = `translateY(${dy}px)`; return; }
+            let off = 0;
+            if (destino > a.indice && i > a.indice && i <= destino) off = -a.passo;
+            else if (destino < a.indice && i >= destino && i < a.indice) off = a.passo;
+            c.style.transform = off ? `translateY(${off}px)` : '';
+        });
+    }
+    document.addEventListener('pointerdown', (e) => {
+        if (arrasteLoja) return;
+        if (e.button !== undefined && e.button !== 0) return;
+        const alca = e.target && e.target.closest ? e.target.closest('.alca-arrastar') : null;
+        if (!alca) return;
+        const card = alca.closest('.card-app');
+        if (!card || !card.parentElement) return;
+        const cards = [...card.parentElement.children].filter(el => el.classList && el.classList.contains('card-app'));
+        const indice = cards.indexOf(card);
+        if (indice < 0 || cards.length < 2) return;
+        e.preventDefault();
+        try { alca.setPointerCapture(e.pointerId); } catch (_) {}
+        const passo = card.offsetHeight + 8; // altura do card + mb-2
+        cards.forEach(c => { c.style.transition = c === card ? 'none' : 'transform .15s ease'; });
+        card.style.zIndex = '10'; card.style.opacity = '.85';
+        document.body.style.userSelect = 'none';
+        arrasteLoja = { lojaId: alca.dataset.id, card, cards, indice, destino: indice, y0: e.clientY, passo, moveu: false };
+    });
+    document.addEventListener('pointermove', (e) => {
+        if (!arrasteLoja) return;
+        if (!arrasteLoja.card.isConnected) { arrasteLojaLimpar(); return; }
+        const dy = e.clientY - arrasteLoja.y0;
+        if (Math.abs(dy) > 6) arrasteLoja.moveu = true;
+        arrasteLojaAplicar(dy);
+    });
+    function arrasteLojaFim() {
+        if (!arrasteLoja) return;
+        const a = arrasteLoja;
+        const moveu = a.moveu, indice = a.indice, destino = a.destino;
+        arrasteLojaLimpar();
+        if (!moveu) return; // só tocou na alça: não houve arraste
+        suprimirCliqueAposArraste = true; // o clique que vem após o arraste não pode abrir a loja
+        if (destino === indice) return;
+        const ids = a.cards.map(c => c.dataset.lojaId);
+        const [movido] = ids.splice(indice, 1);
+        ids.splice(destino, 0, movido);
+        chunkOps(ids.map((id, i) => bt => bt.update(refLoja(id), { ordem: (i + 1) * 1000 }))).catch(erroDb);
+    }
+    document.addEventListener('pointerup', arrasteLojaFim);
+    document.addEventListener('pointercancel', () => { if (arrasteLoja) { const m = arrasteLoja.moveu; arrasteLojaLimpar(); if (m) suprimirCliqueAposArraste = true; } });
 
     function resumoVenc(lista) {
         if (!lista.length) return '';
@@ -3231,14 +3296,6 @@ ${(!l.endereco || enderecoEditando === l.id) ? `
             const l = lojas.find(x => x.id === d.id); if (!l) return;
             aviso('EDITAR NOME DA LOJA:', { input: l.nome, ok: n => { if (n) updateDoc(refLoja(l.id), { nome: n.slice(0, 80) }).catch(erroDb); } });
         },
-        moverLoja: (d) => {
-            const i = lojas.findIndex(x => x.id === d.id), j = i + Number(d.dir);
-            if (i < 0 || j < 0 || j >= lojas.length) return;
-            const a = lojas[i], b = lojas[j];
-            let oa = a.ordem, ob = b.ordem;
-            if (oa === ob) ob = oa + (j > i ? 1 : -1);
-            chunkOps([bt => bt.update(refLoja(a.id), { ordem: ob }), bt => bt.update(refLoja(b.id), { ordem: oa })]).catch(erroDb);
-        },
         delLoja: (d) => {
             const l = lojas.find(x => x.id === d.id); if (!l) return;
             const dela = produtos.filter(p => p.lojaId === l.id);
@@ -3721,6 +3778,7 @@ ${(!l.endereco || enderecoEditando === l.id) ? `
 
     document.addEventListener('click', (e) => {
         if (!e.target.closest('#sug') && e.target.id !== 'pn') { const b = $('#sug'); if (b) b.classList.add('hidden'); }
+        if (suprimirCliqueAposArraste) { suprimirCliqueAposArraste = false; return; } // clique que vem após um arraste de loja: não abre a loja
         const el = e.target.closest('[data-act]');
         if (!el || !acoes[el.dataset.act]) return;
         acoes[el.dataset.act](el.dataset);
