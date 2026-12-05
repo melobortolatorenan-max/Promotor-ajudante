@@ -2020,9 +2020,9 @@ document.addEventListener('error', (e) => {
         return `<div class="card-app mb-4 p-4 rounded-[22px]">
             <div class="flex items-center justify-between gap-3">
                 <div class="flex items-center gap-3">
-                    <div class="w-11 rounded-lg bg-gray-100 overflow-hidden text-center">
-                        <div class="bg-gray-600 text-[7px] font-black text-white py-0.5 uppercase">${rotulo}</div>
-                        <div class="text-gray-700 text-[7px] font-black uppercase py-1">vence</div>
+                    <div class="w-11 rounded-lg bg-gray-100 overflow-hidden text-center" style="border:1px solid rgba(0,0,0,0.18)">
+                        <div class="text-[7px] font-black py-0.5 uppercase" style="background:#4b5563;color:#ffffff">${rotulo}</div>
+                        <div class="text-amber-500 text-[7px] font-black uppercase py-1">vence</div>
                     </div>
                     <div>
                         <div class="text-3xl font-black text-amber-500 leading-none">${qtdProx}</div>
@@ -2038,7 +2038,7 @@ document.addEventListener('error', (e) => {
                 </div>
             </div>
             <div class="relative h-10 mt-4 mb-4">
-                <div class="absolute left-0 right-8 top-1/2 h-1 -translate-y-1/2 rounded-full bg-gray-800"></div>
+                <div class="absolute left-0 right-8 top-1/2 h-1 -translate-y-1/2 rounded-full" style="background:rgba(245,158,11,0.35)"></div>
                 <div class="absolute left-0 top-1/2 h-1 -translate-y-1/2 rounded-full bg-amber-500 transition-all duration-500" style="width:${progresso}%"></div>
                 ${caixas}
                 <div class="absolute right-0 top-1/2 -translate-y-1/2 ${n > 0 && feitas === n ? 'text-amber-500' : 'text-gray-600'}"><i data-lucide="house" class="w-6 h-6"></i></div>
@@ -2432,13 +2432,13 @@ document.addEventListener('error', (e) => {
             ${convitesPendentes().length ? `<button data-act="verConvites" class="w-full mb-3 p-3 rounded-2xl border border-amber-500 text-amber-500 text-[11px] font-black uppercase">Você tem ${convitesPendentes().length} convite(s) de agência · ver</button>` : ''}
             ${htmlResumoTopo()}
             <div class="grid grid-cols-2 gap-3 mb-6">
-                <div class="bg-gray-900/50 p-3 rounded-2xl border border-gray-800 text-center">
+                <div class="p-3 rounded-2xl text-center" style="background:#ffffff;border:1px solid #f59e0b">
                     <div class="text-xl font-black text-amber-500">${lojas.length}</div>
-                    <div class="text-[11px] text-gray-100 font-black uppercase">Lojas</div>
+                    <div class="text-[11px] font-black uppercase" style="color:#111827">Lojas</div>
                 </div>
-                <div class="bg-gray-900/50 p-3 rounded-2xl border border-gray-800 text-center">
+                <div class="p-3 rounded-2xl text-center" style="background:#ffffff;border:1px solid #f59e0b">
                     <div class="text-xl font-black text-red-500">${alertas.length}</div>
-                    <div class="text-[11px] text-gray-100 font-black uppercase">Alertas</div>
+                    <div class="text-[11px] font-black uppercase" style="color:#111827">Alertas</div>
                 </div>
             </div>
             ${blocos || '<div class="opacity-20 text-center py-10 uppercase font-black text-xs">Sem alertas</div>'}`;
@@ -2575,9 +2575,9 @@ ${(!l.endereco || enderecoEditando === l.id) ? `
                         const cor = d <= 0 ? 'text-red-500' : d <= 5 ? 'text-amber-500' : 'text-gray-500';
                         const rot = d < 0 ? 'vencido' : d === 0 ? 'hoje' : d === 1 ? 'amanhã' : `em ${d} d`;
                         return `
-                        <div id="prod-${esc(it.id)}" class="flex justify-between items-center bg-gray-950/30 p-2 rounded-lg">
-                            <div class="font-bold text-[11px] leading-tight" style="color:#ffffff">${fmt(it.data)} <span class="${cor} font-black uppercase text-[9px]">· ${rot}</span>
-                                <span class="text-gray-200 font-medium block">${it.semQtd ? 'Sem quantidade informada' : 'Qtd: ' + esc(it.qtd)}</span>
+                        <div id="prod-${esc(it.id)}" class="flex justify-between items-center p-2 rounded-lg" style="background:#ffffff;border:1px solid #f59e0b">
+                            <div class="font-bold text-[11px] leading-tight" style="color:#111827">${fmt(it.data)} <span class="${cor} font-black uppercase text-[9px]">· ${rot}</span>
+                                <span class="font-medium block" style="color:#374151">${it.semQtd ? 'Sem quantidade informada' : 'Qtd: ' + esc(it.qtd)}</span>
                             </div>
                             <div class="flex gap-3">
                                 <button data-act="editProd" data-id="${esc(it.id)}" class="p-1 text-blue-400" aria-label="Editar"><i data-lucide="pen-line" class="w-4 h-4"></i></button>
