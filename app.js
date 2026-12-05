@@ -1057,7 +1057,7 @@ document.addEventListener('error', (e) => {
             });
         }
         buscaHits = hits.slice(0, 40);
-        $('#busca-res').innerHTML = buscaHits.map((h, i) => `<button data-act="buscaIr" data-i="${i}" class="w-full text-left p-3 rounded-xl border border-gray-800 mb-2"><div class="text-[9px] text-gray-500 font-black uppercase">${h.t}${h.sub ? ' · ' + esc(h.sub) : ''}</div><div class="text-sm font-bold text-white">${esc(h.n)}</div></button>`).join('') || '<p class="text-gray-500 text-[11px]">Nada encontrado.</p>';
+        $('#busca-res').innerHTML = buscaHits.map((h, i) => `<button data-act="buscaIr" data-i="${i}" class="w-full text-left p-3 rounded-xl border border-gray-800 mb-2"><div class="text-[9px] text-gray-500 font-black uppercase">${h.t}${h.sub ? ' · ' + esc(h.sub) : ''}</div><div class="text-sm font-bold" style="color:#ffffff">${esc(h.n)}</div></button>`).join('') || '<p class="text-gray-500 text-[11px]">Nada encontrado.</p>';
     }
     function buscaIr(i) {
         const h = buscaHits[i]; if (!h) return;
@@ -2544,7 +2544,7 @@ ${(!l.endereco || enderecoEditando === l.id) ? `
                         const rot = d < 0 ? 'vencido' : d === 0 ? 'hoje' : d === 1 ? 'amanhã' : `em ${d} d`;
                         return `
                         <div id="prod-${esc(it.id)}" class="flex justify-between items-center bg-gray-950/30 p-2 rounded-lg">
-                            <div class="text-white font-bold text-[11px] leading-tight">${fmt(it.data)} <span class="${cor} font-black uppercase text-[9px]">· ${rot}</span>
+                            <div class="font-bold text-[11px] leading-tight" style="color:#ffffff">${fmt(it.data)} <span class="${cor} font-black uppercase text-[9px]">· ${rot}</span>
                                 <span class="text-gray-500 font-medium block">${it.semQtd ? 'Sem quantidade informada' : 'Qtd: ' + esc(it.qtd)}</span>
                             </div>
                             <div class="flex gap-3">
@@ -3007,6 +3007,21 @@ ${(!l.endereco || enderecoEditando === l.id) ? `
         document.getElementById('tarja-desfazer').onclick = () => { t.remove(); desfazer(); };
         setTimeout(() => t.remove(), 5000);
     }
+    // ---- Tema claro/escuro (logo sem fundo no modo claro) ----
+    const LOGO_CLARO = 'logo-modo-claro.png';
+    function aplicarTema() {
+        const trocaImgs = () => {
+            const claro = localStorage.getItem('tema') === 'claro';
+            document.documentElement.classList.toggle('tema-claro', claro);
+            document.querySelectorAll('img').forEach(im => {
+                const s = im.getAttribute('src') || '';
+                if (claro && /^(logo|robo)\.png$/.test(s)) { im.dataset.logoEscuro = im.dataset.logoEscuro || s; im.setAttribute('src', LOGO_CLARO); }
+                else if (!claro && im.dataset.logoEscuro) im.setAttribute('src', im.dataset.logoEscuro);
+            });
+        };
+        trocaImgs();
+        if (!window.__temaObs) { window.__temaObs = new MutationObserver(trocaImgs); window.__temaObs.observe(document.body, { childList: true, subtree: true }); }
+    }
     function htmlConta() {
         const ajudaBtn = `<div class="flex justify-end mb-1"><button data-act="ajudaPagina" data-p="${contaSub || 'menu'}" class="w-8 h-8 rounded-full border border-amber-500 text-amber-500 text-sm font-black">?</button></div>`;
         return htmlContaBase();
@@ -3077,6 +3092,7 @@ ${(!l.endereco || enderecoEditando === l.id) ? `
             ${htmlPlano()}
             ${jaInstalado() ? '' : `<button data-act="instalarApp" class="card-app p-4 mb-4 w-full text-left block"><div class="text-[9px] text-gray-500 font-black uppercase mb-1">Aplicativo</div><p class="text-[12px] text-gray-300">Instale o Promotor Ajudante na tela inicial do celular.</p></button>`}
             <button data-act="compactoAlternar" class="card-app p-4 mb-4 w-full text-left block"><div class="text-[9px] text-gray-500 font-black uppercase mb-1">Lista compacta</div><p class="text-[12px] text-gray-300">${localStorage.getItem('lista_compacta') === '1' ? 'Ativada (toque para desativar)' : 'Desativada (toque para ativar)'}</p></button>
+            <button data-act="temaAlternar" class="card-app p-4 mb-4 w-full text-left block"><div class="text-[9px] text-gray-500 font-black uppercase mb-1">Tema</div><p class="text-white text-sm">${localStorage.getItem('tema') === 'claro' ? 'Claro (toque para escuro)' : 'Escuro (toque para claro)'}</p></button>
             <button data-act="textoAlternar" class="card-app p-4 mb-4 w-full text-left block"><div class="text-[9px] text-gray-500 font-black uppercase mb-1">Tamanho do texto</div><p class="text-[12px] text-gray-300">${localStorage.getItem('texto_grande') === '1' ? 'Grande (toque para normal)' : 'Normal (toque para grande)'}</p></button>
             <button data-act="compartilharResumo" class="card-app p-4 mb-4 w-full text-left block"><div class="text-[9px] text-gray-500 font-black uppercase mb-1">Resumo do dia</div><p class="text-[12px] text-gray-300">Enviar visitas e vencimentos de hoje pelo WhatsApp ou e-mail.</p></button>
             <button data-act="notasAbrir" class="card-app p-4 mb-4 w-full text-left block"><div class="text-[9px] text-gray-500 font-black uppercase mb-1">Bloco de notas</div><p class="text-[12px] text-gray-300">Anote suas ideias. Ficam salvas por <b class="text-red-500">12 horas</b>.</p></button>
@@ -3579,7 +3595,7 @@ ${(!l.endereco || enderecoEditando === l.id) ? `
             }
         },
         verPlanos: () => abrirPlanos(),
-        instalarApp: () => instalarApp(), instalarFechar: () => instalarFechar(), textoAlternar: () => textoAlternar(),
+        instalarApp: () => instalarApp(), instalarFechar: () => instalarFechar(), textoAlternar: () => textoAlternar(), temaAlternar: () => { localStorage.setItem('tema', localStorage.getItem('tema') === 'claro' ? 'escuro' : 'claro'); aplicarTema(); desenhar(true); },
         tutorialProximo: () => tutorialProximo(), tutorialFechar: () => tutorialFechar(), compartilharResumo: () => compartilharResumo(),
         redefinirAbrir: () => redefinirAbrir(), rsFechar: () => rsFechar(), rsEnviar: () => rsEnviar(), rsConfirmar: () => rsConfirmar(), rsSalvar: () => rsSalvar(),
         fecharPlanos: () => fecharPlanos(),
@@ -4260,6 +4276,7 @@ ${(!l.endereco || enderecoEditando === l.id) ? `
             }
         }
     }
+    aplicarTema();
     onAuthStateChanged(auth, (user) => user ? entrar(user) : aoSair());
     }
 
