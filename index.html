@@ -122,6 +122,10 @@ html.tema-claro .bg-gray-900, html.tema-claro .bg-gray-800 { background-color:#f
 html.tema-claro .input-custom, html.tema-claro input, html.tema-claro select, html.tema-claro textarea { background-color:#ffffff !important; color:#111827 !important; border-color:#d1d5db !important; }
 html.tema-claro .bg-amber-500, html.tema-claro .btn-amarelo, html.tema-claro .btn { color:#111827 !important; }
 html.tema-claro [style*="background:#000"], html.tema-claro [style*="background: #000"] { background:#f5f5f4 !important; }
+/* modal (ex.: Novidades): a caixa é bg-[#111827] e o texto é text-white, que no claro
+   vira #111827 — texto escuro sobre fundo escuro ficava invisível. No claro a caixa
+   passa a ser branca com borda clara; no escuro continua azul-marinho. */
+html.tema-claro #modal-container > div { background:#ffffff !important; border-color:#e5e7eb !important; }
 </style>
 <style id="tema-v2-css">
 /* v2 — modo escuro EXPLÍCITO (não só "ausência de tema-claro"): vale mesmo que um
