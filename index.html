@@ -1,6 +1,7 @@
 <!DOCTYPE html>
 <html lang="pt-br">
 <head>
+    <script>try{var __t=localStorage.getItem('tema');document.documentElement.classList.toggle('tema-claro',__t==='claro');document.documentElement.classList.toggle('tema-escuro',__t!=='claro');}catch(e){}</script>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <script src="vigia.js"></script>
@@ -14,9 +15,9 @@
         /* lista compacta: cartões mais baixos */
         body.compacto .card-app { padding: .5rem !important; }
         body.compacto .space-y-2 > * + * { margin-top: .25rem !important; }
-        /* mais contraste no modo escuro (leitura ao sol) */
-        .text-gray-500 { color: #9ca3af !important; }
-        .text-gray-600 { color: #6b7280 !important; }
+        /* mais contraste no modo escuro (leitura ao sol) — #d1d5db no escuro; no claro o bloco tema-claro abaixo (maior especificidade) mantém #6b7280 */
+        .text-gray-500 { color: #d1d5db !important; }
+        .text-gray-600 { color: #9ca3af !important; }
         /* textos e espaços um pouco menores em todo o app (16px -> 14px) */
         html { font-size: 14px; }
         @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;900&display=swap');
@@ -121,6 +122,29 @@ html.tema-claro .bg-gray-900, html.tema-claro .bg-gray-800 { background-color:#f
 html.tema-claro .input-custom, html.tema-claro input, html.tema-claro select, html.tema-claro textarea { background-color:#ffffff !important; color:#111827 !important; border-color:#d1d5db !important; }
 html.tema-claro .bg-amber-500, html.tema-claro .btn-amarelo, html.tema-claro .btn { color:#111827 !important; }
 html.tema-claro [style*="background:#000"], html.tema-claro [style*="background: #000"] { background:#f5f5f4 !important; }
+</style>
+<style id="tema-v2-css">
+/* v2 — modo escuro EXPLÍCITO (não só "ausência de tema-claro"): vale mesmo que um
+   arquivo em cache ou uma classe antiga tente forçar fundo branco. Regras com
+   :not(.tema-claro) não afetam o modo claro. */
+html.tema-claro { color-scheme: light; }
+@media screen {
+html:not(.tema-claro) { color-scheme: dark; }
+html:not(.tema-claro) body, html:not(.tema-claro) #corpo, html:not(.tema-claro) section.secao, html:not(.tema-claro) header, html:not(.tema-claro) #tela-auth, html:not(.tema-claro) #tela-carregando { background: #000000 !important; color: #ffffff !important; }
+html:not(.tema-claro) .card-app, html:not(.tema-claro) .card { background: #111827 !important; border-color: #1f2937 !important; }
+html:not(.tema-claro) .bg-black, html:not(.tema-claro) .bg-gray-950 { background-color: #000000 !important; }
+html:not(.tema-claro) .bg-gray-900 { background-color: #111827 !important; }
+html:not(.tema-claro) .bg-gray-800 { background-color: #1f2937 !important; }
+html:not(.tema-claro) .text-white { color: #ffffff !important; }
+html:not(.tema-claro) .text-gray-100, html:not(.tema-claro) .text-gray-200 { color: #e5e7eb !important; }
+html:not(.tema-claro) .text-gray-300, html:not(.tema-claro) .text-gray-400, html:not(.tema-claro) .text-gray-500 { color: #d1d5db !important; }
+html:not(.tema-claro) .text-gray-600, html:not(.tema-claro) .text-gray-700 { color: #9ca3af !important; }
+html:not(.tema-claro) .input-custom, html:not(.tema-claro) input, html:not(.tema-claro) select, html:not(.tema-claro) textarea { background-color: #0f172a !important; color: #ffffff !important; border-color: #1e293b !important; }
+}
+/* botão de ajuda: visível nos dois temas (o fundo vem inline no JS; aqui só o claro) */
+html.tema-claro #ajuda-global { background: #ffffff !important; color: #b45309 !important; border-color: #f59e0b !important; }
+/* seletor de dia do relatório semanal: nunca pode colapsar para a largura da seta */
+#rel-dia, #rel-hora { min-width: 0; }
 </style>
 </head>
 <body>

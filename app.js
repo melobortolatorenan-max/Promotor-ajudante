@@ -78,7 +78,7 @@ document.addEventListener('error', (e) => {
 
         addDoc(collection(db, 'users', uid, 'visitas'), { lojaId, lojaNome: l.nome, data: hoje, hora, criadoEm: serverTimestamp() })
             .then((ref) => tarjaDesfazer(`Visita registrada em <b>${esc(l.nome)}</b> às ${hora}.`, () =>
-                deleteDoc(doc(db, 'users', uid, 'visitas', ref.id)).then(() => { visitasMarcadasSessao.delete(chave); toast('Visita desfeita.'); }).catch(erroDb)))
+                deleteDoc(doc(db, 'users', uid, 'visitas', ref.id)).then(() => { visitasMarcadasSessao.delete(chave); toast('Visita desfeita.'); }).catch(erroDb), 10000))
             .catch(e => { visitasMarcadasSessao.delete(chave); erroDb(e); });
     }
 
@@ -1051,16 +1051,19 @@ document.addEventListener('error', (e) => {
         if (q.length < 2) { $('#busca-res').innerHTML = '<p class="text-gray-500 text-[11px]">Digite pelo menos 2 letras.</p>'; buscaHits = []; return; }
         const hits = [];
         const vistosBusca = new Set();
-        const normBusca = (t) => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+        const normBusca = (t) => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
         const pushHit = (h, chave) => { if (vistosBusca.has(chave)) return; vistosBusca.add(chave); hits.push(h); };
         lojas.forEach(l => { if ((l.nome || '').toLowerCase().includes(q)) pushHit({ t: 'Loja', n: l.nome, lojaId: l.id, marcaId: null }, 'l:' + l.id); });
-        produtos.forEach(p => { if ((p.nome || '').toLowerCase().includes(q) || (p.codigo && p.codigo === q)) pushHit({ t: 'Produto', n: p.nome, sub: nomeLoja(p.lojaId), lojaId: p.lojaId, marcaId: p.marcaId || null, prodId: p.id }, 'p:' + p.lojaId + '|' + normBusca(p.nome) + '|' + (p.data || '')); });
+        // Chave SEM a data: o mesmo produto na mesma loja com vencimentos diferentes
+        // (ex.: Hotdog com lotes em 05/12 e 06/12) é UM resultado só. A v1 incluía
+        // p.data na chave, por isso a duplicação persistia mesmo com o pushHit no ar.
+        produtos.forEach(p => { if ((p.nome || '').toLowerCase().includes(q) || (p.codigo && p.codigo === q)) pushHit({ t: 'Produto', n: p.nome, sub: nomeLoja(p.lojaId), lojaId: p.lojaId, marcaId: p.marcaId || null, prodId: p.id }, 'p:' + p.lojaId + '|' + normBusca(p.nome)); });
         if (!hits.length && q.length >= 3) {
             const tol = q.length > 5 ? 2 : 1;
             const norm = (t) => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
             produtos.forEach(p => {
                 const palavras = norm(p.nome).split(/\s+/);
-                if (palavras.some(w => distancia(w.slice(0, norm(q).length), norm(q)) <= tol)) pushHit({ t: 'Produto', n: p.nome, sub: nomeLoja(p.lojaId), lojaId: p.lojaId, marcaId: p.marcaId, prodId: p.id }, 'p:' + p.lojaId + '|' + normBusca(p.nome) + '|' + (p.data || ''));
+                if (palavras.some(w => distancia(w.slice(0, norm(q).length), norm(q)) <= tol)) pushHit({ t: 'Produto', n: p.nome, sub: nomeLoja(p.lojaId), lojaId: p.lojaId, marcaId: p.marcaId, prodId: p.id }, 'p:' + p.lojaId + '|' + normBusca(p.nome));
             });
         }
         buscaHits = hits.slice(0, 40);
@@ -1436,9 +1439,9 @@ document.addEventListener('error', (e) => {
         const rel = perfilAcesso.relatorio || { dia: 5, hora: 18 };
         corpo.innerHTML = `<div class="card-app p-4 mb-3">
                 <div class="text-[9px] text-gray-500 font-black uppercase mb-2">Envio automático do relatório semanal</div>
-                <div class="grid grid-cols-[1fr_auto] gap-2">
-                    <select id="rel-dia" class="input-custom min-w-0 w-full">${DIAS_RELATORIO.map((n, i) => `<option value="${i}" ${rel.dia === i ? 'selected' : ''}>${n}</option>`).join('')}</select>
-                    <select id="rel-hora" class="input-custom w-24">${Array.from({ length: 24 }, (_, h) => `<option value="${h}" ${rel.hora === h ? 'selected' : ''}>${String(h).padStart(2, '0')}:00</option>`).join('')}</select>
+                <div style="display:grid;grid-template-columns:minmax(0,1fr) 96px;gap:8px">
+                    <select id="rel-dia" class="input-custom" style="min-width:0;width:100%">${DIAS_RELATORIO.map((n, i) => `<option value="${i}" ${rel.dia === i ? 'selected' : ''}>${n}</option>`).join('')}</select>
+                    <select id="rel-hora" class="input-custom" style="min-width:0;width:96px">${Array.from({ length: 24 }, (_, h) => `<option value="${h}" ${rel.hora === h ? 'selected' : ''}>${String(h).padStart(2, '0')}:00</option>`).join('')}</select>
                 </div>
                 <button data-act="relatorioSalvar" class="btn-amarelo mt-2">Salvar horário</button>
                 <p class="text-[10px] text-gray-500 mt-2">Os relatórios e informativos ficam disponíveis para baixar no app da agência. Nada é enviado por e-mail.</p>
@@ -1517,7 +1520,7 @@ document.addEventListener('error', (e) => {
         for (let k = 0; k < 8; k++) {
             if (k === 0 && jaTratadaHoje) continue;
             const d = new Date(hoje); d.setDate(hoje.getDate() + k);
-            if (dias.includes(d.getDay())) return `Próxima visita: <b class="text-gray-200">${k === 0 ? 'hoje' : nomes[d.getDay()]}</b>`;
+            if (dias.includes(d.getDay())) return `Próxima visita: <b class="text-white">${k === 0 ? 'hoje' : nomes[d.getDay()]}</b>`;
         }
         return 'Sem dia de visita definido';
     }
@@ -1615,10 +1618,10 @@ document.addEventListener('error', (e) => {
         btn.id = 'ajuda-global';
         btn.setAttribute('aria-label', 'Como funciona esta página');
         btn.textContent = '?';
-        btn.setAttribute('style', 'position:fixed;right:18px;top:44px;z-index:70;width:24px;height:24px;border-radius:9999px;border:1px solid rgba(245,158,11,0.45);background:transparent;color:rgba(245,158,11,0.75);font-weight:700;font-size:12px;line-height:1;display:flex;align-items:center;justify-content:center;padding:0');
+        btn.setAttribute('style', 'position:fixed;right:16px;bottom:calc(104px + env(safe-area-inset-bottom));top:auto;z-index:300;width:34px;height:34px;border-radius:9999px;border:2px solid #f59e0b;background:#111827;color:#f59e0b;font-weight:900;font-size:16px;line-height:1;display:flex;align-items:center;justify-content:center;padding:0;box-shadow:0 4px 16px rgba(0,0,0,.6)');
         const painel = document.createElement('div');
         painel.id = 'ajuda-painel';
-        painel.setAttribute('style', 'display:none;position:fixed;left:12px;right:12px;top:76px;z-index:161;background:#111827;border:1px solid #f59e0b;border-radius:16px;padding:14px;color:#e5e7eb;font-size:15px;line-height:1.5');
+        painel.setAttribute('style', 'display:none;position:fixed;left:12px;right:12px;top:76px;z-index:301;background:#111827;border:1px solid #f59e0b;border-radius:16px;padding:14px;color:#e5e7eb;font-size:15px;line-height:1.5');
         painel.innerHTML = '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px"><b style="color:#f59e0b;text-transform:uppercase;font-size:12px">Como funciona</b><button id="ajuda-fechar" style="background:none;border:none;color:#9ca3af;font-size:20px">×</button></div><div id="ajuda-texto"></div>';
         btn.onclick = () => {
             if (painel.style.display === 'block') { painel.style.display = 'none'; return; }
@@ -2342,7 +2345,10 @@ document.addEventListener('error', (e) => {
     let filtroMarcaHome = '';
     const marcaDoProduto = (p) => { const l = lojas.find(x => x.id === p.lojaId); const m = l && (l.marcas || []).find(x => x.id === p.marcaId); return m ? String(m.nome).trim() : ''; };
     function htmlChipsMarca() {
-        const marcas = [...produtos.filter(p => diasAte(p.data) <= 5).map(marcaDoProduto).filter(Boolean).reduce((m, n) => { const k = chaveMarca(n); if (!m.has(k)) m.set(k, n); return m; }, new Map()).values()].sort((x, y) => x.localeCompare(y, 'pt-BR'));
+        // Dedup pela chave normalizada (sem maiúsculas/acentos/espaços) e sem
+        // pontuação: "Pão Nino", "Pão nino", "Pão-Nino" e "Pão Nino." viram um chip só.
+        const chaveChip = (n) => chaveMarca(n).replace(/[^a-z0-9 ]/g, '').replace(/\s+/g, ' ').trim();
+        const marcas = [...produtos.filter(p => diasAte(p.data) <= 5).map(marcaDoProduto).filter(Boolean).reduce((m, n) => { const k = chaveChip(n); if (!m.has(k)) m.set(k, n); return m; }, new Map()).values()].sort((x, y) => x.localeCompare(y, 'pt-BR'));
         if (marcas.length < 2) return '';
         const chip = (nome, valor) => `<button data-act="filtroMarca" data-marca="${esc(valor)}" class="shrink-0 px-3 py-1.5 rounded-full border text-[10px] font-black uppercase ${filtroMarcaHome === valor ? 'bg-amber-500 border-amber-500 text-gray-950' : 'border-gray-700 text-gray-400'}">${esc(nome)}</button>`;
         // centralizado quando cabe; quando há mais marcas, a faixa desliza para o lado
@@ -2410,11 +2416,11 @@ document.addEventListener('error', (e) => {
             <div class="grid grid-cols-2 gap-3 mb-6">
                 <div class="bg-gray-900/50 p-3 rounded-2xl border border-gray-800 text-center">
                     <div class="text-xl font-black text-amber-500">${lojas.length}</div>
-                    <div class="text-[10px] text-gray-300 font-bold uppercase">Lojas</div>
+                    <div class="text-[11px] text-gray-100 font-black uppercase">Lojas</div>
                 </div>
                 <div class="bg-gray-900/50 p-3 rounded-2xl border border-gray-800 text-center">
                     <div class="text-xl font-black text-red-500">${alertas.length}</div>
-                    <div class="text-[10px] text-gray-300 font-bold uppercase">Alertas</div>
+                    <div class="text-[11px] text-gray-100 font-black uppercase">Alertas</div>
                 </div>
             </div>
             ${blocos || '<div class="opacity-20 text-center py-10 uppercase font-black text-xs">Sem alertas</div>'}`;
@@ -2496,7 +2502,7 @@ document.addEventListener('error', (e) => {
                 const validas = visitas.filter(v => v.lojaId === l.id && !v.semVisita && !v.extra && dd.includes(new Date(v.data + 'T12:00:00').getDay()))
                     .sort((x, y) => (y.data + y.hora).localeCompare(x.data + x.hora));
                 const ult = validas[0];
-                const ultTxt = ult ? `Última visita: <b class="text-gray-200">${dataBR(ult.data)} às ${ult.hora}</b>` : 'Nenhuma visita registrada';
+                const ultTxt = ult ? `Última visita: <b class="text-white">${dataBR(ult.data)} às ${ult.hora}</b>` : 'Nenhuma visita registrada';
                 let acao = '';
                 if (i.semHoje) acao = `<span class="px-2 py-1 rounded-md border border-red-600/50 text-red-400 text-[9px] font-bold uppercase whitespace-nowrap">Sem visita hoje</span>`;
                 else if (i.visitouHoje) acao = `<span class="px-3 py-2 rounded-xl border border-green-500/60 text-green-400 text-[10px] font-black uppercase">✓ Visitada hoje às ${i.visitouHoje.hora}</span>`;
@@ -2510,7 +2516,7 @@ document.addEventListener('error', (e) => {
                 const endTxt = l.endereco
                     ? `<div class="flex items-center gap-2 text-[10px] text-gray-400 mb-2"><span class="flex-1">${esc(l.endereco)}</span><button data-act="enderecoEditar" data-id="${esc(l.id)}" class="text-amber-500 p-1" aria-label="Editar endereço"><i data-lucide="pencil" class="w-3 h-3"></i></button></div>`
                     : '';
-                return `<div class="card-app p-3 mb-2">${endTxt}<div class="text-[10px] text-gray-300">${ultTxt}</div><div class="text-[10px] text-gray-300 mt-1">${proximaVisitaTxt(l)}</div>${aviso}</div><div class="flex flex-wrap justify-start gap-2 mb-3">${acao}</div>`;
+                return `<div class="card-app p-3 mb-2">${endTxt}<div class="text-[10px] text-gray-200 font-semibold">${ultTxt}</div><div class="text-[10px] text-gray-200 font-semibold mt-1">${proximaVisitaTxt(l)}</div>${aviso}</div><div class="flex flex-wrap justify-start gap-2 mb-3">${acao}</div>`;
             })()}
 ${(!l.endereco || enderecoEditando === l.id) ? `
             <div class="card-app p-3 mb-3"><label class="text-[9px] text-gray-500 font-black uppercase">Endereço da loja (para a rota)</label>
@@ -2553,7 +2559,7 @@ ${(!l.endereco || enderecoEditando === l.id) ? `
                         return `
                         <div id="prod-${esc(it.id)}" class="flex justify-between items-center bg-gray-950/30 p-2 rounded-lg">
                             <div class="font-bold text-[11px] leading-tight" style="color:#ffffff">${fmt(it.data)} <span class="${cor} font-black uppercase text-[9px]">· ${rot}</span>
-                                <span class="text-gray-300 font-medium block">${it.semQtd ? 'Sem quantidade informada' : 'Qtd: ' + esc(it.qtd)}</span>
+                                <span class="text-gray-200 font-medium block">${it.semQtd ? 'Sem quantidade informada' : 'Qtd: ' + esc(it.qtd)}</span>
                             </div>
                             <div class="flex gap-3">
                                 <button data-act="editProd" data-id="${esc(it.id)}" class="p-1 text-blue-400" aria-label="Editar"><i data-lucide="pen-line" class="w-4 h-4"></i></button>
@@ -3004,8 +3010,9 @@ ${(!l.endereco || enderecoEditando === l.id) ? `
     function unificarMarcasPerguntar() {
         aviso('Marcas com o mesmo nome (sem maiúsculas, acentos ou espaços extras) passam a ter um só nome em todas as lojas. Continuar?', { titulo: 'UNIFICAR MARCAS', okTexto: 'Unificar', ok: () => unificarMarcas() });
     }
-    // ---- Visita: tarja que aparece por 5 segundos com a opção Desfazer ----
-    function tarjaDesfazer(texto, desfazer) {
+    // ---- Visita: tarja que aparece por alguns segundos com a opção Desfazer ----
+    // duracaoMs: visita automática (que o usuário não pediu) fica 10s; visita manual 5s.
+    function tarjaDesfazer(texto, desfazer, duracaoMs) {
         document.getElementById('tarja-app')?.remove();
         const t = document.createElement('div');
         t.id = 'tarja-app';
@@ -3013,14 +3020,17 @@ ${(!l.endereco || enderecoEditando === l.id) ? `
         t.innerHTML = `<span>${texto}</span><button id="tarja-desfazer" class="text-amber-500 font-black uppercase text-[11px] whitespace-nowrap">Desfazer</button>`;
         document.body.appendChild(t);
         document.getElementById('tarja-desfazer').onclick = () => { t.remove(); desfazer(); };
-        setTimeout(() => t.remove(), 5000);
+        setTimeout(() => t.remove(), duracaoMs || 5000);
     }
     // ---- Tema claro/escuro (logo sem fundo no modo claro) ----
     const LOGO_CLARO = 'logo-modo-claro.png';
     function aplicarTema() {
         const trocaImgs = () => {
             const claro = localStorage.getItem('tema') === 'claro';
+            // tema explícito nos dois sentidos: escuro não é só "ausência de tema-claro"
             document.documentElement.classList.toggle('tema-claro', claro);
+            document.documentElement.classList.toggle('tema-escuro', !claro);
+            document.documentElement.style.colorScheme = claro ? 'light' : 'dark';
             document.querySelectorAll('img').forEach(im => {
                 const s = im.getAttribute('src') || '';
                 if (claro && /^(logo|robo)\.png$/.test(s)) { im.dataset.logoEscuro = im.dataset.logoEscuro || s; im.setAttribute('src', LOGO_CLARO); }
