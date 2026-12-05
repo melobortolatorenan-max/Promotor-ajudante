@@ -1512,6 +1512,21 @@ document.addEventListener('error', (e) => {
         }
         aviso(`Registrar visita em <b>${esc(l.nome)}</b> às ${hora}?`, { titulo: 'CONFIRMAR VISITA', okTexto: 'Confirmar', ok: gravar });
     }
+    // ---- Desfazer persistente da visita de hoje (item 1) ----
+    // A tarja de 10s da visita automática some com o tempo; depois dela não havia
+    // nenhuma forma, na interface, de desfazer uma visita. Este botão fica no
+    // detalhe da loja enquanto houver visita registrada hoje e apaga só a visita
+    // de hoje da loja (a mesma que infoDiaLoja().visitouHoje exibe), com confirmação.
+    function desfazerVisitaHoje(lojaId) {
+        const l = lojas.find(x => x.id === lojaId);
+        if (!l) return;
+        const hoje = isoLocal(new Date());
+        const v = visitas.filter(x => x.lojaId === lojaId && x.data === hoje && !x.semVisita && !x.extra).sort((a, b) => a.hora.localeCompare(b.hora))[0];
+        if (!v) return aviso('Não há visita registrada hoje nesta loja.', { soConfirmar: true });
+        aviso(`Desfazer a visita de hoje em <b>${esc(l.nome)}</b> (${dataBR(v.data)} às ${v.hora})?`, { titulo: 'DESFAZER VISITA', okTexto: 'Desfazer', ok: () => {
+            deleteDoc(doc(db, 'users', uid, 'visitas', v.id)).then(() => { visitasMarcadasSessao.delete(`${lojaId}|${hoje}`); toast('Visita desfeita.'); }).catch(erroDb);
+        } });
+    }
     // Situação da loja no dia: se já foi visitada hoje e se hoje é dia de atendimento
     function proximaVisitaTxt(l) {
         const dias = diasDaLoja(l), nomes = ['domingo', 'segunda-feira', 'terça-feira', 'quarta-feira', 'quinta-feira', 'sexta-feira', 'sábado'];
@@ -2349,7 +2364,10 @@ document.addEventListener('error', (e) => {
         // pontuação: "Pão Nino", "Pão nino", "Pão-Nino" e "Pão Nino." viram um chip só.
         const chaveChip = (n) => chaveMarca(n).replace(/[^a-z0-9 ]/g, '').replace(/\s+/g, ' ').trim();
         const marcas = [...produtos.filter(p => diasAte(p.data) <= 5).map(marcaDoProduto).filter(Boolean).reduce((m, n) => { const k = chaveChip(n); if (!m.has(k)) m.set(k, n); return m; }, new Map()).values()].sort((x, y) => x.localeCompare(y, 'pt-BR'));
-        if (marcas.length < 2) return '';
+        // Mostra a fileira com 1 marca também: com o dedup, "Pão nino" + "Pão Nino"
+        // colapsam para 1 marca e a fileira sumia (o corte antigo era < 2), então
+        // não havia como confirmar visualmente que existe UM botão PÃO NINO.
+        if (marcas.length < 1) return '';
         const chip = (nome, valor) => `<button data-act="filtroMarca" data-marca="${esc(valor)}" class="shrink-0 px-3 py-1.5 rounded-full border text-[10px] font-black uppercase ${filtroMarcaHome === valor ? 'bg-amber-500 border-amber-500 text-gray-950' : 'border-gray-700 text-gray-400'}">${esc(nome)}</button>`;
         // centralizado quando cabe; quando há mais marcas, a faixa desliza para o lado
         return `<div class="overflow-x-auto no-scrollbar pb-3 mb-2"><div class="flex gap-2 w-max mx-auto px-1">${chip('Todas', '')}${marcas.map(m => chip(m, m)).join('')}</div></div>`;
@@ -2505,7 +2523,7 @@ document.addEventListener('error', (e) => {
                 const ultTxt = ult ? `Última visita: <b class="text-white">${dataBR(ult.data)} às ${ult.hora}</b>` : 'Nenhuma visita registrada';
                 let acao = '';
                 if (i.semHoje) acao = `<span class="px-2 py-1 rounded-md border border-red-600/50 text-red-400 text-[9px] font-bold uppercase whitespace-nowrap">Sem visita hoje</span>`;
-                else if (i.visitouHoje) acao = `<span class="px-3 py-2 rounded-xl border border-green-500/60 text-green-400 text-[10px] font-black uppercase">✓ Visitada hoje às ${i.visitouHoje.hora}</span>`;
+                else if (i.visitouHoje) acao = `<span class="px-3 py-2 rounded-xl border border-green-500/60 text-green-400 text-[10px] font-black uppercase">✓ Visitada hoje às ${i.visitouHoje.hora}</span><button data-act="desfazerVisitaHoje" data-id="${esc(l.id)}" class="px-3 py-2 rounded-xl border border-red-600/50 text-red-400 text-[10px] font-black uppercase">Desfazer visita de hoje</button>`;
                 else if (i.atendeHoje) acao = `<div class="flex flex-row gap-1.5 flex-nowrap"><button data-act="visitaRegistrar" data-id="${esc(l.id)}" class="px-2 py-1 rounded-md border border-amber-500/60 text-amber-500 text-[9px] font-bold uppercase whitespace-nowrap">Registrar visita</button>${solicitacaoPendente(l.id) ? `<span class="px-2 py-1 rounded-md border border-amber-500/60 text-amber-500 text-[9px] font-bold uppercase whitespace-nowrap">Aguardando aprovação</span>` : `<button data-act="semVisitaEscolha" data-id="${esc(l.id)}" class="px-2 py-1 rounded-md border border-red-600/50 text-red-400 text-[9px] font-bold uppercase whitespace-nowrap">Sem visita</button>`}</div>`;
                 let aviso = '';
                 if (!i.dias.length) aviso = '<div class="text-[10px] text-gray-500 mt-2">Defina os dias de visita abaixo.</div>';
@@ -3519,6 +3537,7 @@ ${(!l.endereco || enderecoEditando === l.id) ? `
         pdvLojaFechar: () => pdvLojaCancelar(),
         pdvTrocarLoja: () => pdvListaLojas(null),
         visitaRegistrar: (d) => { if (navigator.vibrate) navigator.vibrate(30); visitaRegistrar(d.id); },
+        desfazerVisitaHoje: (d) => desfazerVisitaHoje(d.id),
         notasAbrir: () => notasAbrir(), notasFechar: () => notasFechar(), notasSalvar: () => notasSalvar(),
         semVisitaAbrir: (d) => semVisitaAbrir(d.id), semVisitaSalvar: () => semVisitaSalvar(), svFechar: () => svFechar(),
         superioresAbrir: () => superioresAbrir(),
