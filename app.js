@@ -74,7 +74,11 @@ document.addEventListener('error', (e) => {
         if (visitasMarcadasSessao.has(chave) || visitas.some(v => v.lojaId === lojaId && v.data === hoje && !v.semVisita && !v.extra)) return;
         visitasMarcadasSessao.add(chave);
         const ag = new Date();
-        addDoc(collection(db, 'users', uid, 'visitas'), { lojaId, lojaNome: l.nome, data: hoje, hora: `${String(ag.getHours()).padStart(2, '0')}:${String(ag.getMinutes()).padStart(2, '0')}`, criadoEm: serverTimestamp() })
+        const hora = `${String(ag.getHours()).padStart(2, '0')}:${String(ag.getMinutes()).padStart(2, '0')}`;
+
+        addDoc(collection(db, 'users', uid, 'visitas'), { lojaId, lojaNome: l.nome, data: hoje, hora, criadoEm: serverTimestamp() })
+            .then((ref) => tarjaDesfazer(`Visita registrada em <b>${esc(l.nome)}</b> às ${hora}.`, () =>
+                deleteDoc(doc(db, 'users', uid, 'visitas', ref.id)).then(() => { visitasMarcadasSessao.delete(chave); toast('Visita desfeita.'); }).catch(erroDb)))
             .catch(e => { visitasMarcadasSessao.delete(chave); erroDb(e); });
     }
 
@@ -1046,14 +1050,17 @@ document.addEventListener('error', (e) => {
         const q = ($('#busca-q').value || '').trim().toLowerCase();
         if (q.length < 2) { $('#busca-res').innerHTML = '<p class="text-gray-500 text-[11px]">Digite pelo menos 2 letras.</p>'; buscaHits = []; return; }
         const hits = [];
-        lojas.forEach(l => { if ((l.nome || '').toLowerCase().includes(q)) hits.push({ t: 'Loja', n: l.nome, lojaId: l.id, marcaId: null }); });
-        produtos.forEach(p => { if ((p.nome || '').toLowerCase().includes(q) || (p.codigo && p.codigo === q)) hits.push({ t: 'Produto', n: p.nome, sub: nomeLoja(p.lojaId), lojaId: p.lojaId, marcaId: p.marcaId || null, prodId: p.id }); });
+        const vistosBusca = new Set();
+        const normBusca = (t) => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+        const pushHit = (h, chave) => { if (vistosBusca.has(chave)) return; vistosBusca.add(chave); hits.push(h); };
+        lojas.forEach(l => { if ((l.nome || '').toLowerCase().includes(q)) pushHit({ t: 'Loja', n: l.nome, lojaId: l.id, marcaId: null }, 'l:' + l.id); });
+        produtos.forEach(p => { if ((p.nome || '').toLowerCase().includes(q) || (p.codigo && p.codigo === q)) pushHit({ t: 'Produto', n: p.nome, sub: nomeLoja(p.lojaId), lojaId: p.lojaId, marcaId: p.marcaId || null, prodId: p.id }, 'p:' + p.lojaId + '|' + normBusca(p.nome) + '|' + (p.data || '')); });
         if (!hits.length && q.length >= 3) {
             const tol = q.length > 5 ? 2 : 1;
             const norm = (t) => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
             produtos.forEach(p => {
                 const palavras = norm(p.nome).split(/\s+/);
-                if (palavras.some(w => distancia(w.slice(0, norm(q).length), norm(q)) <= tol)) hits.push({ t: 'Produto', n: p.nome, sub: nomeLoja(p.lojaId), lojaId: p.lojaId, marcaId: p.marcaId, prodId: p.id });
+                if (palavras.some(w => distancia(w.slice(0, norm(q).length), norm(q)) <= tol)) pushHit({ t: 'Produto', n: p.nome, sub: nomeLoja(p.lojaId), lojaId: p.lojaId, marcaId: p.marcaId, prodId: p.id }, 'p:' + p.lojaId + '|' + normBusca(p.nome) + '|' + (p.data || ''));
             });
         }
         buscaHits = hits.slice(0, 40);
@@ -1429,8 +1436,8 @@ document.addEventListener('error', (e) => {
         const rel = perfilAcesso.relatorio || { dia: 5, hora: 18 };
         corpo.innerHTML = `<div class="card-app p-4 mb-3">
                 <div class="text-[9px] text-gray-500 font-black uppercase mb-2">Envio automático do relatório semanal</div>
-                <div class="flex gap-2">
-                    <select id="rel-dia" class="input-custom flex-1">${DIAS_RELATORIO.map((n, i) => `<option value="${i}" ${rel.dia === i ? 'selected' : ''}>${n}</option>`).join('')}</select>
+                <div class="grid grid-cols-[1fr_auto] gap-2">
+                    <select id="rel-dia" class="input-custom min-w-0 w-full">${DIAS_RELATORIO.map((n, i) => `<option value="${i}" ${rel.dia === i ? 'selected' : ''}>${n}</option>`).join('')}</select>
                     <select id="rel-hora" class="input-custom w-24">${Array.from({ length: 24 }, (_, h) => `<option value="${h}" ${rel.hora === h ? 'selected' : ''}>${String(h).padStart(2, '0')}:00</option>`).join('')}</select>
                 </div>
                 <button data-act="relatorioSalvar" class="btn-amarelo mt-2">Salvar horário</button>
@@ -1608,7 +1615,7 @@ document.addEventListener('error', (e) => {
         btn.id = 'ajuda-global';
         btn.setAttribute('aria-label', 'Como funciona esta página');
         btn.textContent = '?';
-        btn.setAttribute('style', 'position:fixed;right:18px;top:44px;z-index:40;width:24px;height:24px;border-radius:9999px;border:1px solid rgba(245,158,11,0.45);background:transparent;color:rgba(245,158,11,0.75);font-weight:700;font-size:12px;line-height:1;display:flex;align-items:center;justify-content:center;padding:0');
+        btn.setAttribute('style', 'position:fixed;right:18px;top:44px;z-index:70;width:24px;height:24px;border-radius:9999px;border:1px solid rgba(245,158,11,0.45);background:transparent;color:rgba(245,158,11,0.75);font-weight:700;font-size:12px;line-height:1;display:flex;align-items:center;justify-content:center;padding:0');
         const painel = document.createElement('div');
         painel.id = 'ajuda-painel';
         painel.setAttribute('style', 'display:none;position:fixed;left:12px;right:12px;top:76px;z-index:161;background:#111827;border:1px solid #f59e0b;border-radius:16px;padding:14px;color:#e5e7eb;font-size:15px;line-height:1.5');
@@ -2335,7 +2342,7 @@ document.addEventListener('error', (e) => {
     let filtroMarcaHome = '';
     const marcaDoProduto = (p) => { const l = lojas.find(x => x.id === p.lojaId); const m = l && (l.marcas || []).find(x => x.id === p.marcaId); return m ? String(m.nome).trim() : ''; };
     function htmlChipsMarca() {
-        const marcas = [...new Set(produtos.filter(p => diasAte(p.data) <= 5).map(marcaDoProduto).filter(Boolean))].sort((x, y) => x.localeCompare(y, 'pt-BR'));
+        const marcas = [...produtos.filter(p => diasAte(p.data) <= 5).map(marcaDoProduto).filter(Boolean).reduce((m, n) => { const k = chaveMarca(n); if (!m.has(k)) m.set(k, n); return m; }, new Map()).values()].sort((x, y) => x.localeCompare(y, 'pt-BR'));
         if (marcas.length < 2) return '';
         const chip = (nome, valor) => `<button data-act="filtroMarca" data-marca="${esc(valor)}" class="shrink-0 px-3 py-1.5 rounded-full border text-[10px] font-black uppercase ${filtroMarcaHome === valor ? 'bg-amber-500 border-amber-500 text-gray-950' : 'border-gray-700 text-gray-400'}">${esc(nome)}</button>`;
         // centralizado quando cabe; quando há mais marcas, a faixa desliza para o lado
@@ -2365,7 +2372,7 @@ document.addEventListener('error', (e) => {
         return aviso + contador + htmlChipsMarca() + htmlHomeBase();
     }
     function htmlHomeBase() {
-        const alertas = produtos.filter(p => diasAte(p.data) <= 5 && (!filtroMarcaHome || marcaDoProduto(p) === filtroMarcaHome))
+        const alertas = produtos.filter(p => diasAte(p.data) <= 5 && (!filtroMarcaHome || chaveMarca(marcaDoProduto(p)) === chaveMarca(filtroMarcaHome)))
             .sort((a, b) => a.data.localeCompare(b.data) || a.nome.localeCompare(b.nome));
         const grupos = {};
         alertas.forEach(p => (grupos[p.data] = grupos[p.data] || []).push(p));
@@ -2403,11 +2410,11 @@ document.addEventListener('error', (e) => {
             <div class="grid grid-cols-2 gap-3 mb-6">
                 <div class="bg-gray-900/50 p-3 rounded-2xl border border-gray-800 text-center">
                     <div class="text-xl font-black text-amber-500">${lojas.length}</div>
-                    <div class="text-[8px] text-gray-500 font-bold uppercase">Lojas</div>
+                    <div class="text-[10px] text-gray-300 font-bold uppercase">Lojas</div>
                 </div>
                 <div class="bg-gray-900/50 p-3 rounded-2xl border border-gray-800 text-center">
                     <div class="text-xl font-black text-red-500">${alertas.length}</div>
-                    <div class="text-[8px] text-gray-500 font-bold uppercase">Alertas</div>
+                    <div class="text-[10px] text-gray-300 font-bold uppercase">Alertas</div>
                 </div>
             </div>
             ${blocos || '<div class="opacity-20 text-center py-10 uppercase font-black text-xs">Sem alertas</div>'}`;
@@ -2453,8 +2460,9 @@ document.addEventListener('error', (e) => {
         const l = lojas.find(x => x.id === id);
         if (!l) { view.lojaId = null; return htmlLojas(); }
         const meus = produtos.filter(p => p.lojaId === id);
-        const cartoes = (l.marcas || []).map(m => {
-            const lista = meus.filter(p => p.marcaId === m.id);
+        const gruposMarca = [...(l.marcas || []).reduce((mm, m) => { const k = chaveMarca(m.nome); if (!mm.has(k)) mm.set(k, { rep: m, ids: new Set() }); mm.get(k).ids.add(m.id); return mm; }, new Map()).values()];
+        const cartoes = gruposMarca.map(({ rep: m, ids }) => {
+            const lista = meus.filter(p => ids.has(p.marcaId));
             return `
             <div class="card-app p-3 mb-2 flex justify-between items-center">
                 <div class="flex-1 truncate cursor-pointer" data-act="verMarca" data-id="${esc(l.id)}" data-marca="${esc(m.id)}">
@@ -2502,7 +2510,7 @@ document.addEventListener('error', (e) => {
                 const endTxt = l.endereco
                     ? `<div class="flex items-center gap-2 text-[10px] text-gray-400 mb-2"><span class="flex-1">${esc(l.endereco)}</span><button data-act="enderecoEditar" data-id="${esc(l.id)}" class="text-amber-500 p-1" aria-label="Editar endereço"><i data-lucide="pencil" class="w-3 h-3"></i></button></div>`
                     : '';
-                return `<div class="card-app p-3 mb-2">${endTxt}<div class="text-[10px] text-gray-400">${ultTxt}</div><div class="text-[10px] text-gray-400 mt-1">${proximaVisitaTxt(l)}</div>${aviso}</div><div class="flex flex-wrap justify-start gap-2 mb-3">${acao}</div>`;
+                return `<div class="card-app p-3 mb-2">${endTxt}<div class="text-[10px] text-gray-300">${ultTxt}</div><div class="text-[10px] text-gray-300 mt-1">${proximaVisitaTxt(l)}</div>${aviso}</div><div class="flex flex-wrap justify-start gap-2 mb-3">${acao}</div>`;
             })()}
 ${(!l.endereco || enderecoEditando === l.id) ? `
             <div class="card-app p-3 mb-3"><label class="text-[9px] text-gray-500 font-black uppercase">Endereço da loja (para a rota)</label>
@@ -2545,7 +2553,7 @@ ${(!l.endereco || enderecoEditando === l.id) ? `
                         return `
                         <div id="prod-${esc(it.id)}" class="flex justify-between items-center bg-gray-950/30 p-2 rounded-lg">
                             <div class="font-bold text-[11px] leading-tight" style="color:#ffffff">${fmt(it.data)} <span class="${cor} font-black uppercase text-[9px]">· ${rot}</span>
-                                <span class="text-gray-500 font-medium block">${it.semQtd ? 'Sem quantidade informada' : 'Qtd: ' + esc(it.qtd)}</span>
+                                <span class="text-gray-300 font-medium block">${it.semQtd ? 'Sem quantidade informada' : 'Qtd: ' + esc(it.qtd)}</span>
                             </div>
                             <div class="flex gap-3">
                                 <button data-act="editProd" data-id="${esc(it.id)}" class="p-1 text-blue-400" aria-label="Editar"><i data-lucide="pen-line" class="w-4 h-4"></i></button>
