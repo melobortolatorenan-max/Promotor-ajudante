@@ -86,7 +86,7 @@ module.exports = async (req, res) => {
         }),
       });
       const j = await r.json();
-      if (!r.ok || !j.init_point) throw new Error('mp-preferencia:' + r.status);
+      if (!r.ok || !j.init_point) { console.error('mp-preferencia-body:', JSON.stringify(j).slice(0, 500)); throw new Error('mp-preferencia:' + r.status); }
       url = j.init_point;
     } else {
       const r = await fetch('https://api.mercadopago.com/preapproval', {
@@ -103,7 +103,7 @@ module.exports = async (req, res) => {
         }),
       });
       const j = await r.json();
-      if (!r.ok || !j.init_point) throw new Error('mp-assinatura:' + r.status);
+      if (!r.ok || !j.init_point) { console.error('mp-assinatura-body:', JSON.stringify(j).slice(0, 500)); throw new Error('mp-assinatura:' + r.status); }
       await db.collection('cobrancas').doc(id).update({ preapprovalId: j.id || null });
       url = j.init_point;
     }
