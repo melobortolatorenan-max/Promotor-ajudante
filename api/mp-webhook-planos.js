@@ -24,6 +24,18 @@ module.exports = async (req, res) => {
     if (!id) return res.status(200).end();
 
     // 1) pagamento anual (Pix ou débito)
+    // 1a) aviso de ordem (Pix direto, Orders API): a ordem traz o status do pagamento.
+    // O id do pagamento da ordem (PAY...) não é um id da API /v1/payments.
+    if (tipo.includes('order')) {
+      const j = await mp('/v1/orders/' + encodeURIComponent(id));
+      if (!j.id || !j.external_reference) return res.status(200).end();
+      const pag = (j.transactions && j.transactions.payments && j.transactions.payments[0]) || {};
+      if (pag.status !== 'processed' && j.status !== 'processed') return res.status(200).end();
+      const conf = await confirmarCobrancaPaga(db, j.external_reference, String(pag.id || id), Number(pag.amount || pag.paid_amount || 0));
+      if (conf.erro) console.error('mp-webhook-planos:', conf.erro, id, pag.amount);
+      return res.status(200).end();
+    }
+    // 1b) aviso de pagamento (preferência de checkout antiga ou pagamento numérico)
     if (tipo.includes('payment') && !tipo.includes('authorized')) {
       const p = await mp('/v1/payments/' + encodeURIComponent(id));
       if (p.status !== 'approved' || !p.external_reference) return res.status(200).end();
