@@ -5,6 +5,10 @@
 // confirma e age; o app também confirma direto em verificar-pagamento.
 // Usa a Orders API (POST /v1/orders): a API antiga /v1/payments rejeita as
 // credenciais APP_USR- das aplicações novas com 401 "Unauthorized use of live credentials".
+// O QR do Pix pode não vir pronto na resposta da criação (a ordem ainda está
+// processando): por isso o servidor consulta a ordem de novo até o QR aparecer.
+// O id do pagamento da ordem (PAY...) NÃO é um id da API /v1/payments —
+// consultar /v1/payments/{PAY...} devolve 404. A leitura certa é GET /v1/orders/{id}.
 const admin = require('firebase-admin');
 const crypto = require('crypto');
 const { valorAgencia, quantidade } = require('../lib/precos');
@@ -68,6 +72,7 @@ module.exports = async (req, res) => {
       metodo: 'pix', status: 'aguardando', criadoEm: admin.firestore.FieldValue.serverTimestamp(),
     });
 
+    const VALIDADE_MINUTOS = 30;
     const titulo = `Plano anual da agência (${n} promotor${n > 1 ? 'es' : ''})`;
     const valorStr = valor.toFixed(2);
     const r = await fetch('https://api.mercadopago.com/v1/orders', {
@@ -83,35 +88,43 @@ module.exports = async (req, res) => {
         external_reference: id,
         description: titulo,
         total_amount: valorStr,
-        transactions: { payments: [{ amount: valorStr, payment_method: { id: 'pix', type: 'bank_transfer' } }] },
+        transactions: { payments: [{ amount: valorStr, payment_method: { id: 'pix', type: 'bank_transfer' }, expiration_time: 'PT' + VALIDADE_MINUTOS + 'M' }] },
         payer: { email: agenciaEmail },
       }),
     });
     const j = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error('mp-orders:' + r.status + ' ' + JSON.stringify(j).slice(0, 300));
-    const pag = (j.transactions && j.transactions.payments && j.transactions.payments[0]) || {};
-    const pm = pag.payment_method || {};
+    let pag = (j.transactions && j.transactions.payments && j.transactions.payments[0]) || {};
+    let pm = pag.payment_method || {};
     let qrCode = pm.qr_code_base64 || null;
     let copiaCola = pm.qr_code || null;
     let expiracao = pag.date_of_expiration || null;
-    // se a ordem não trouxe o QR, busca o pagamento direto
-    if ((!qrCode || !copiaCola) && pag.id) {
-      const rp = await fetch('https://api.mercadopago.com/v1/payments/' + encodeURIComponent(String(pag.id)), {
-        headers: { Authorization: 'Bearer ' + process.env.MP_ACCESS_TOKEN },
-      });
-      const pj = await rp.json().catch(() => ({}));
-      const dados = (pj.point_of_interaction && pj.point_of_interaction.transaction_data) || {};
-      qrCode = qrCode || dados.qr_code_base64 || null;
-      copiaCola = copiaCola || dados.qr_code || null;
-      expiracao = expiracao || pj.date_of_expiration || null;
+    // a ordem pode ser criada antes do QR existir: consulta a ordem até o QR aparecer
+    const ordemId = String(j.id || '');
+    if ((!qrCode || !copiaCola) && ordemId) {
+      for (const espera of [0, 1000, 1500, 2000]) {
+        if (espera) await new Promise((ok) => setTimeout(ok, espera));
+        const ro = await fetch('https://api.mercadopago.com/v1/orders/' + encodeURIComponent(ordemId), {
+          headers: { Authorization: 'Bearer ' + process.env.MP_ACCESS_TOKEN },
+        });
+        const jo = await ro.json().catch(() => ({}));
+        if (!ro.ok) continue;
+        pag = (jo.transactions && jo.transactions.payments && jo.transactions.payments[0]) || pag;
+        pm = pag.payment_method || {};
+        qrCode = qrCode || pm.qr_code_base64 || null;
+        copiaCola = copiaCola || pm.qr_code || null;
+        expiracao = expiracao || pag.date_of_expiration || null;
+        if (qrCode && copiaCola) break;
+      }
     }
     if (!qrCode || !copiaCola) throw new Error('mp-orders-sem-qrcode');
-    await db.collection('cobrancas').doc(id).update({ pagamentoId: String(pag.id || ''), orderId: String(j.id || '') });
+    await db.collection('cobrancas').doc(id).update({ pagamentoId: String(pag.id || ''), orderId: ordemId });
     return res.status(200).json({
       cobrancaId: id, valor, qtd: n,
       qrCode,
       copiaCola,
       expiracao,
+      validadeMinutos: VALIDADE_MINUTOS,
     });
   } catch (e) {
     console.error('criar-pix:', e);
