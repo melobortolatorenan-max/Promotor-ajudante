@@ -1,7 +1,10 @@
 // Cria o pagamento ANUAL por Pix no Mercado Pago e devolve o QR Code.
 // Corpo: { plano: 'anual', promotores: [{ nome, email }] }
 // (O plano mensal continua pela assinatura no cartão em criar-cobranca.)
-// Guarda a cobrança em cobrancas/{id}. O aviso do Mercado Pago (mp-webhook-planos) confirma e age.
+// Guarda a cobrança em cobrancas/{id}. O aviso do Mercado Pago (mp-webhook-planos)
+// confirma e age; o app também confirma direto em verificar-pagamento.
+// Usa a Orders API (POST /v1/orders): a API antiga /v1/payments rejeita as
+// credenciais APP_USR- das aplicações novas com 401 "Unauthorized use of live credentials".
 const admin = require('firebase-admin');
 const crypto = require('crypto');
 const { valorAgencia, quantidade } = require('../lib/precos');
@@ -65,9 +68,9 @@ module.exports = async (req, res) => {
       metodo: 'pix', status: 'aguardando', criadoEm: admin.firestore.FieldValue.serverTimestamp(),
     });
 
-    const base = process.env.APP_URL || `https://${req.headers.host}`;
     const titulo = `Plano anual da agência (${n} promotor${n > 1 ? 'es' : ''})`;
-    const r = await fetch('https://api.mercadopago.com/v1/payments', {
+    const valorStr = valor.toFixed(2);
+    const r = await fetch('https://api.mercadopago.com/v1/orders', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -75,24 +78,40 @@ module.exports = async (req, res) => {
         'X-Idempotency-Key': id,
       },
       body: JSON.stringify({
-        transaction_amount: valor,
-        description: titulo,
-        payment_method_id: 'pix',
-        payer: { email: agenciaEmail },
+        type: 'online',
+        processing_mode: 'automatic',
         external_reference: id,
-        notification_url: `${base}/api/mp-webhook-planos`,
+        description: titulo,
+        total_amount: valorStr,
+        transactions: { payments: [{ amount: valorStr, payment_method: { id: 'pix', type: 'bank_transfer' } }] },
+        payer: { email: agenciaEmail },
       }),
     });
     const j = await r.json().catch(() => ({}));
-    if (!r.ok || !j.id) throw new Error('mp-pix:' + r.status + ' ' + JSON.stringify(j).slice(0, 200));
-    const dados = (j.point_of_interaction && j.point_of_interaction.transaction_data) || {};
-    if (!dados.qr_code || !dados.qr_code_base64) throw new Error('mp-pix-sem-qrcode');
-    await db.collection('cobrancas').doc(id).update({ pagamentoId: String(j.id) });
+    if (!r.ok) throw new Error('mp-orders:' + r.status + ' ' + JSON.stringify(j).slice(0, 300));
+    const pag = (j.transactions && j.transactions.payments && j.transactions.payments[0]) || {};
+    const pm = pag.payment_method || {};
+    let qrCode = pm.qr_code_base64 || null;
+    let copiaCola = pm.qr_code || null;
+    let expiracao = pag.date_of_expiration || null;
+    // se a ordem não trouxe o QR, busca o pagamento direto
+    if ((!qrCode || !copiaCola) && pag.id) {
+      const rp = await fetch('https://api.mercadopago.com/v1/payments/' + encodeURIComponent(String(pag.id)), {
+        headers: { Authorization: 'Bearer ' + process.env.MP_ACCESS_TOKEN },
+      });
+      const pj = await rp.json().catch(() => ({}));
+      const dados = (pj.point_of_interaction && pj.point_of_interaction.transaction_data) || {};
+      qrCode = qrCode || dados.qr_code_base64 || null;
+      copiaCola = copiaCola || dados.qr_code || null;
+      expiracao = expiracao || pj.date_of_expiration || null;
+    }
+    if (!qrCode || !copiaCola) throw new Error('mp-orders-sem-qrcode');
+    await db.collection('cobrancas').doc(id).update({ pagamentoId: String(pag.id || ''), orderId: String(j.id || '') });
     return res.status(200).json({
       cobrancaId: id, valor, qtd: n,
-      qrCode: dados.qr_code_base64,
-      copiaCola: dados.qr_code,
-      expiracao: j.date_of_expiration || null,
+      qrCode,
+      copiaCola,
+      expiracao,
     });
   } catch (e) {
     console.error('criar-pix:', e);

@@ -1,87 +1,18 @@
 // Aviso do Mercado Pago para as cobranças da agência.
-// - pagamento anual (Pix/débito) aprovado -> libera 365 dias
+// - pagamento anual (Pix ou débito) aprovado -> libera 365 dias
 // - assinatura mensal autorizada -> libera 30 dias e processa os promotores
 // - cobrança mensal recorrente aprovada -> soma 30 dias (cada pagamento só conta uma vez)
 // Depois da primeira confirmação, envia convites a quem já tem conta e cria a conta de quem não tem.
+// A confirmação (liberar dias + processar promotores) vive em lib/confirmar-pagamento.js,
+// usada também por verificar-pagamento.js (botão "Já paguei" do app).
 const admin = require('firebase-admin');
-const crypto = require('crypto');
-
-const DIA = 86400000;
-
-function iniciar() {
-  if (!admin.apps.length) {
-    admin.initializeApp({ credential: admin.credential.cert(JSON.parse(process.env.FIREBASE_SERVICE_ACCOUNT)) });
-  }
-}
+const { iniciar, liberar, processarPromotores, confirmarCobrancaPaga } = require('../lib/confirmar-pagamento');
 
 async function mp(caminho) {
   const r = await fetch('https://api.mercadopago.com' + caminho, {
     headers: { Authorization: 'Bearer ' + process.env.MP_ACCESS_TOKEN },
   });
   return r.json();
-}
-
-// soma dias ao acesso da agência (a partir do que ainda falta, se houver)
-async function liberar(db, uid, dias) {
-  const ref = db.collection('assinaturas').doc(uid);
-  await db.runTransaction(async (t) => {
-    const atual = await t.get(ref);
-    const ateAtual = atual.exists && atual.data().validaAte ? atual.data().validaAte.toMillis() : 0;
-    const base = Math.max(Date.now(), ateAtual);
-    t.set(ref, {
-      validaAte: admin.firestore.Timestamp.fromMillis(base + dias * DIA),
-      atualizadoEm: admin.firestore.FieldValue.serverTimestamp(),
-    }, { merge: true });
-  });
-}
-
-// envia convite ou cria a conta de cada promotor (uma vez só por cobrança)
-async function processarPromotores(db, cobrancaId) {
-  const ref = db.collection('cobrancas').doc(cobrancaId);
-  const snap = await ref.get();
-  const c = snap.data();
-  if (!c || c.promotoresProcessados) return;
-  await ref.update({ promotoresProcessados: true });
-
-  const agora = new Date();
-  const expira = new Date(Date.now() + 15 * DIA);
-  let transporte = null;
-  if (process.env.GMAIL_USER && process.env.GMAIL_APP_PASSWORD) {
-    try {
-      const nodemailer = require('nodemailer');
-      transporte = nodemailer.createTransport({ service: 'gmail', auth: { user: process.env.GMAIL_USER, pass: process.env.GMAIL_APP_PASSWORD } });
-    } catch (e) { console.error('nodemailer indisponível:', e.message); }
-  }
-
-  for (const p of (c.promotores || [])) {
-    let jaTemConta = true;
-    try { await admin.auth().getUserByEmail(p.email); } catch (e) { jaTemConta = false; }
-
-    if (!jaTemConta) {
-      await admin.auth().createUser({ email: p.email, displayName: p.nome });   // sem senha: entra pelo link e cria a senha no app
-    }
-
-    // convite para aceitar o vínculo (mesmo formato usado pelo app)
-    await db.collection('convites').doc(p.email).collection('pedidos').doc(c.agenciaUid).set({
-      agenciaUid: c.agenciaUid, agenciaNome: c.agenciaNome || '', agenciaEmail: c.agenciaEmail,
-      promotorEmail: p.email, status: 'pendente', criadoEm: agora, expiraEm: expira,
-    });
-    await db.collection('agencias').doc(c.agenciaUid).collection('convites').doc(p.email).set({
-      promotorEmail: p.email, status: 'pendente', criadoEm: agora, expiraEm: expira,
-    });
-
-    // quem não tinha conta recebe o link para criar a senha
-    if (!jaTemConta && transporte) {
-      const destino = 'https://promotor-ajudante.vercel.app/?criarSenha=1&email=' + encodeURIComponent(p.email);
-      const link = await admin.auth().generateSignInWithEmailLink(p.email, { url: destino, handleCodeInApp: true });
-      await transporte.sendMail({
-        from: process.env.GMAIL_USER,
-        to: p.email,
-        subject: 'Você foi convidado para o Promotor Ajudante',
-        html: `<p>Olá, ${p.nome}.</p><p>${c.agenciaNome || 'Uma agência'} convidou você para o Promotor Ajudante.</p><p><a href="${link}">Clique aqui para entrar e criar sua senha</a>.</p>`,
-      });
-    }
-  }
 }
 
 module.exports = async (req, res) => {
@@ -96,23 +27,8 @@ module.exports = async (req, res) => {
     if (tipo.includes('payment') && !tipo.includes('authorized')) {
       const p = await mp('/v1/payments/' + encodeURIComponent(id));
       if (p.status !== 'approved' || !p.external_reference) return res.status(200).end();
-      const ref = db.collection('cobrancas').doc(p.external_reference);
-      let cobranca = null;
-      await db.runTransaction(async (t) => {
-        const s = await t.get(ref);
-        if (!s.exists || s.data().status === 'pago') return;
-        const c = s.data();
-        if (Math.abs(Number(p.transaction_amount) - Number(c.valor)) > 0.01) {
-          console.error('valor divergente', id, p.transaction_amount, c.valor);
-          return;
-        }
-        t.update(ref, { status: 'pago', pagamentoId: String(id), pagoEm: admin.firestore.FieldValue.serverTimestamp() });
-        cobranca = c;
-      });
-      if (cobranca) {
-        await liberar(db, cobranca.agenciaUid, 365);
-        await processarPromotores(db, p.external_reference);
-      }
+      const conf = await confirmarCobrancaPaga(db, p.external_reference, String(id), Number(p.transaction_amount));
+      if (conf.erro) console.error('mp-webhook-planos:', conf.erro, id, p.transaction_amount);
       return res.status(200).end();
     }
 
