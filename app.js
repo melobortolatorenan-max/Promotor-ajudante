@@ -1796,7 +1796,7 @@ document.addEventListener('error', (e) => {
     async function notificarRotaConcluida(id) {
         try {
             const t = await auth.currentUser.getIdToken();
-            await fetch('/api/notificar-rota-concluida', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + t }, body: JSON.stringify({ id }) });
+            await fetch('/api/notificar-aprovador', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + t }, body: JSON.stringify({ tipo: 'rota-concluida', id }) });
         } catch (e) { console.warn('aviso de rota concluída:', e); }
     }
     // Aplica no promotor o que a agência aprovou (ou só marca como lido, se recusou)
