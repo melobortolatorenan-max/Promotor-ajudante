@@ -472,7 +472,8 @@ document.addEventListener('error', (e) => {
         else console.error('erro assíncrono:', e.reason);
     });
     let solicitacoes = [];       // solicitações de aprovação deste promotor
-    let convitesRecebidos = [];   // convites de agências para este promotor         // superiores cadastrados (recebem o relatório semanal)
+    let convitesRecebidos = [];   // convites de agências para este promotor
+    let conviteLinkRecebido = null;   // convite por link (WhatsApp) aberto pela URL ?convite=CODIGO
     let supEdit = null;          // null = lista; 'novo' ou id = formulário
     let visitas = [];            // visitas registradas (loja, data e hora)   // último cadastro de produto feito nesta sessão (para desfazer)        // loja aberta no planograma      // 'busca' quando a leitura serve para a busca        // 'imprimir' ou 'compartilhar' (vale para o próximo relatório)
     let filtroSetor = '';            // filtro de setor na lista de produtos da marca
@@ -1740,7 +1741,7 @@ document.addEventListener('error', (e) => {
     /* ---- aprovação da agência/superior ---- */
     const aprovadoresDoPromotor = () => {
         const e = new Set();
-        convitesRecebidos.filter(c => c.status === 'aceito' && c.agenciaEmail).forEach(c => e.add(c.agenciaEmail.toLowerCase()));
+        convitesTodos().filter(c => c.status === 'aceito' && c.agenciaEmail).forEach(c => e.add(c.agenciaEmail.toLowerCase()));
         superiores.forEach(s => s.email && e.add(s.email.toLowerCase()));
         return [...e];
     };
@@ -1796,7 +1797,8 @@ document.addEventListener('error', (e) => {
         const exp = c.expiraEm && c.expiraEm.toDate ? c.expiraEm.toDate() : null;
         return !exp || exp > new Date();
     }
-    function convitesPendentes() { return convitesRecebidos.filter(convitePendente); }
+    function convitesTodos() { return [...convitesRecebidos, ...(conviteLinkRecebido ? [conviteLinkRecebido] : [])]; }
+    function convitesPendentes() { return convitesTodos().filter(convitePendente); }
     function htmlConvites() {
         const lista = convitesPendentes();
         if (!lista.length) return '';
@@ -1806,16 +1808,16 @@ document.addEventListener('error', (e) => {
                 <div class="text-white font-bold text-sm">${esc(c.agenciaNome || 'Agência')}</div>
                 <div class="text-gray-500 text-[11px] mb-2">${esc(c.agenciaEmail || '')}</div>
                 <div class="grid grid-cols-2 gap-2">
-                    <button data-act="conviteAceitar" data-agencia="${esc(c.agenciaUid)}" class="py-2 rounded-xl bg-amber-500 text-black text-[10px] font-black uppercase">Aceitar</button>
-                    <button data-act="conviteRecusar" data-agencia="${esc(c.agenciaUid)}" class="py-2 rounded-xl border border-gray-700 text-gray-300 text-[10px] font-black uppercase">Recusar</button>
+                    <button data-act="conviteAceitar" data-agencia="${esc(c.agenciaUid)}" data-codigo="${esc(c.codigo || '')}" class="py-2 rounded-xl bg-amber-500 text-black text-[10px] font-black uppercase">Aceitar</button>
+                    <button data-act="conviteRecusar" data-agencia="${esc(c.agenciaUid)}" data-codigo="${esc(c.codigo || '')}" class="py-2 rounded-xl border border-gray-700 text-gray-300 text-[10px] font-black uppercase">Recusar</button>
                 </div></div>`).join('')}
         </div>`;
     }
     function nomeDoPromotor() {
         return (perfilAcesso && perfilAcesso.nome) || (userInfo && userInfo.displayName) || (userInfo && userInfo.email) || 'Promotor';
     }
-    async function conviteResponder(agenciaUid, status) {
-        const c = convitesRecebidos.find(x => x.agenciaUid === agenciaUid && convitePendente(x));
+    async function conviteResponder(agenciaUid, status, codigo) {
+        const c = convitesTodos().find(x => x.agenciaUid === agenciaUid && (!codigo || x.codigo === codigo) && convitePendente(x));
         if (!c) return;
         const emailProm = (userInfo.email || '').toLowerCase();
         try {
@@ -1824,10 +1826,32 @@ document.addEventListener('error', (e) => {
                 setDoc(doc(db, 'vinculos', c.agenciaEmail.toLowerCase(), 'promotores', uid),
                     { nome: nomeDoPromotor(), marcas: marcasUnicas(), atualizadoEm: serverTimestamp() }, { merge: true });
             }
-            updateDoc(doc(db, 'convites', emailProm, 'pedidos', agenciaUid), { status, respondidoEm: serverTimestamp() });
-            updateDoc(doc(db, 'agencias', agenciaUid, 'convites', emailProm), { status, respondidoEm: serverTimestamp() }).catch(() => {});
+            if (c.viaLink) {
+                updateDoc(doc(db, 'convitesLink', c.codigo), { status, respondidoEm: serverTimestamp(), promotorUid: uid, promotorEmail: emailProm });
+                updateDoc(doc(db, 'agencias', agenciaUid, 'convites', c.codigo), { status, respondidoEm: serverTimestamp() }).catch(() => {});
+                conviteLinkRecebido = { ...c, status };
+                history.replaceState(null, '', location.pathname);
+            } else {
+                updateDoc(doc(db, 'convites', emailProm, 'pedidos', agenciaUid), { status, respondidoEm: serverTimestamp() });
+                updateDoc(doc(db, 'agencias', agenciaUid, 'convites', emailProm), { status, respondidoEm: serverTimestamp() }).catch(() => {});
+            }
             toast(status === 'aceito' ? 'Convite aceito. A agência já pode ver você.' : 'Convite recusado.');
         } catch (e) { console.error(e); toast('Não consegui responder ao convite.'); }
+    }
+    // Convite por link (WhatsApp): ?convite=CODIGO na URL, após o login
+    async function carregarConviteLink() {
+        const codigo = new URLSearchParams(location.search).get('convite');
+        if (!codigo) return;
+        try {
+            const snap = await getDoc(doc(db, 'convitesLink', codigo));
+            if (!snap.exists()) return;
+            const v = snap.data();
+            if (v.status !== 'pendente') return;
+            const exp = v.expiraEm && v.expiraEm.toDate ? v.expiraEm.toDate() : null;
+            if (exp && exp <= new Date()) return;
+            conviteLinkRecebido = { agenciaUid: v.agenciaUid, agenciaNome: v.agenciaNome, agenciaEmail: v.agenciaEmail, status: 'pendente', expiraEm: v.expiraEm, viaLink: true, codigo };
+            if (view.tab === 'h' || view.tab === 'c') desenhar(false);
+        } catch (e) { console.error(e); }
     }
     // linha por baixo do menu: percorre a borda inferior e sobe um pouco sob o item selecionado
     function moverCurvaMenu() {
@@ -3230,7 +3254,7 @@ ${(!l.endereco || enderecoEditando === l.id) ? `
                 <div class="text-gray-400 text-xs truncate">${esc(userInfo && userInfo.email)}</div>
             </div>
             ${htmlPlano()}
-            ${(() => { const ag = convitesRecebidos.find(c => c.status === 'aceito'); return ag ? htmlAcaoCard('Agencia', 'Agência vinculada', esc(ag.agenciaNome || 'Agência') + ' · promotores', 'agenciaPopup') : ''; })()}
+            ${(() => { const ag = convitesTodos().find(c => c.status === 'aceito'); return ag ? htmlAcaoCard('Agencia', 'Agência vinculada', esc(ag.agenciaNome || 'Agência') + ' · promotores', 'agenciaPopup') : ''; })()}
             <div class="text-[9px] text-gray-500 font-black uppercase mt-4 mb-2">Resumo da conta</div>
             ${htmlAcaoCard('Marcas', 'Marcas cadastradas', marcasNomes().size + ' ' + plural(marcasNomes().size, 'marca', 'marcas'), 'popupMarcas')}
             ${htmlAcaoCard('Lojas', 'Lojas cadastradas', lojas.length + ' ' + plural(lojas.length, 'loja', 'lojas'), 'popupLojas')}
@@ -3682,8 +3706,8 @@ ${(!l.endereco || enderecoEditando === l.id) ? `
         lerCodigoBusca: () => { scanDestino = 'busca'; lerCodigo(); },
         excluirConta: () => confirmarExclusao(),
         verConvites: () => ir('c'),
-        conviteAceitar: (d) => conviteResponder(d.agencia, 'aceito'),
-        conviteRecusar: (d) => conviteResponder(d.agencia, 'recusado'),
+        conviteAceitar: (d) => conviteResponder(d.agencia, 'aceito', d.codigo),
+        conviteRecusar: (d) => conviteResponder(d.agencia, 'recusado', d.codigo),
         pdvEscolherLoja: (d) => pdvEscolherLoja(d.id),
         pdvLojaFechar: () => pdvLojaCancelar(),
         pdvTrocarLoja: () => pdvListaLojas(null),
@@ -3762,7 +3786,7 @@ ${(!l.endereco || enderecoEditando === l.id) ? `
         planoRelAbrirLojas: () => planoRelAbrirLojas(),
         planoRelLoja: (d) => planoRelLoja(d.id),
         planoRelGerar: (d) => planoRelGerar(d.f),
-        agenciaPopup: () => { const ag = convitesRecebidos.find(c => c.status === 'aceito'); if (ag) abrirPopup('Agência vinculada', `<div class="text-white font-bold">${esc(ag.agenciaNome || 'Agência')}</div><div class="text-[11px] text-gray-400">${esc(ag.agenciaEmail || '')}</div>`); },
+        agenciaPopup: () => { const ag = convitesTodos().find(c => c.status === 'aceito'); if (ag) abrirPopup('Agência vinculada', `<div class="text-white font-bold">${esc(ag.agenciaNome || 'Agência')}</div><div class="text-[11px] text-gray-400">${esc(ag.agenciaEmail || '')}</div>`); },
         resumoFechar: () => resumoFechar(),
         resumoMes: (d) => resumoMudarMes(Number(d.n)),
         resumoDia: (d) => resumoRender(d.dia),
@@ -4381,6 +4405,7 @@ ${(!l.endereco || enderecoEditando === l.id) ? `
                 if (view.tab === 'h' || view.tab === 'c') desenhar(false);
             }));
         }
+        carregarConviteLink();
         unsubs.push(onSnapshot(collection(db, 'users', uid, 'superiores'), (snap) => {
             superiores = snap.docs.map(d => ({ id: d.id, ...d.data() }));
             if (!$('#superiores').classList.contains('hidden')) superioresRender();
