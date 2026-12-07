@@ -101,6 +101,19 @@ service cloud.firestore {
       allow read: if request.auth != null && request.auth.uid == uid;
     }
 
+    // Cobranças: a agência só lê as próprias; só o servidor escreve
+    // (o app da agência lê cobrancas por agenciaUid para o histórico de pagamentos)
+    match /cobrancas/{id} {
+      allow read: if request.auth != null && resource.data.agenciaUid == request.auth.uid;
+      allow write: if false;
+    }
+    // Renovações mensais da cobrança: mesma agência dona da cobrança
+    match /cobrancas/{id}/pagamentos/{pid} {
+      allow read: if request.auth != null
+        && get(/databases/$(database)/documents/cobrancas/$(id)).data.agenciaUid == request.auth.uid;
+      allow write: if false;
+    }
+
     // Cópia dos convites da agência (para acompanhar o status)
     match /agencias/{uid}/convites/{pe} {
       allow read, create, update, delete: if request.auth != null && request.auth.uid == uid;
