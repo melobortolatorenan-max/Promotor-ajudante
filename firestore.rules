@@ -100,6 +100,14 @@ service cloud.firestore {
       allow delete: if request.auth != null && resource.data.agenciaUid == request.auth.uid;
     }
 
+    // Rotas concluídas do dia: o promotor grava a própria; a agência vinculada lê
+    match /rotasConcluidas/{id} {
+      allow create: if request.auth != null && request.auth.uid == request.resource.data.promotorUid
+        && request.resource.data.keys().hasOnly(['promotorUid', 'promotorNome', 'agenciaUid', 'agenciaEmail', 'data', 'hora', 'total', 'feitas', 'criadoEm']);
+      allow read: if request.auth != null && (resource.data.promotorUid == request.auth.uid || resource.data.agenciaUid == request.auth.uid);
+      allow update, delete: if false;
+    }
+
     // Perfil da agência: só o dono lê e grava
     match /agencias/{uid} {
       allow read, create, delete: if request.auth != null && request.auth.uid == uid;
