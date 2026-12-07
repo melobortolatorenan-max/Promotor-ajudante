@@ -1602,6 +1602,35 @@ document.addEventListener('error', (e) => {
             <button data-act="checklistAdd" data-id="${esc(l.id)}" class="text-amber-500 text-[11px] font-black uppercase mt-1">+ Adicionar tarefa</button>
         </div>`;
     }
+    // ---- Lembrete de loja sem visita ----
+    // Regra: loja sem visita válida há mais de DIAS_SEM_VISITA dias aparece no
+    // alerta do Início e com selo na lista de Lojas. "Válida" = mesma regra do
+    // detalhe da loja (não é sem-visita, não é extra, foi num dia de
+    // atendimento). Cálculo puro a partir de lojas + visitas: aparece e some
+    // sozinho, sem salvar nada. Obs.: o app só carrega 90 dias de visitas, por
+    // isso sem visita nesse período aparece como "mais de 90 dias" (pode ser
+    // uma loja nunca visitada ou visitada há mais de 90 dias).
+    const DIAS_SEM_VISITA = 7;
+    function diasDesdeUltimaVisita(l) {
+        const dd = diasDaLoja(l);
+        const validas = visitas.filter(v => v.lojaId === l.id && !v.semVisita && !v.extra && dd.includes(new Date(v.data + 'T12:00:00').getDay()));
+        if (!validas.length) return null;
+        const ult = validas.sort((x, y) => (y.data + y.hora).localeCompare(x.data + x.hora))[0];
+        return -diasAte(ult.data);
+    }
+    function lojasSemVisita() {
+        return lojas.map(l => ({ l, dias: diasDesdeUltimaVisita(l) }))
+            .filter(x => x.dias === null || x.dias > DIAS_SEM_VISITA)
+            .sort((a, b) => (b.dias === null ? 9999 : b.dias) - (a.dias === null ? 9999 : a.dias));
+    }
+    function htmlAlertaSemVisita() {
+        const atrasadas = lojasSemVisita();
+        if (!atrasadas.length) return '';
+        return `<div class="card-app p-3 mb-3" style="border:1px solid #7f1d1d">
+            <div class="font-black uppercase italic text-[13px] text-red-500">⚠ ${atrasadas.length} ${plural(atrasadas.length, 'LOJA', 'LOJAS')} SEM VISITA</div>
+            ${atrasadas.map(({ l, dias }) => `<div class="text-[12px] text-gray-200 mt-1">${esc(l.nome)} · ${dias === null ? 'sem visita há mais de 90 dias' : 'há ' + dias + ' dias'}</div>`).join('')}
+        </div>`;
+    }
     /* ---- endereço da loja: sugestões do Google Maps enquanto digita ---- */
     const MAPS_KEY = 'COLE_A_CHAVE_DO_GOOGLE_MAPS_AQUI';
     let enderecoEditando = null;   // loja cujo endereço está aberto para edição
@@ -2501,6 +2530,7 @@ document.addEventListener('error', (e) => {
                     <div class="card-resumo-rotulo text-[11px] font-black uppercase">Alertas</div>
                 </div>
             </div>
+            ${htmlAlertaSemVisita()}
             ${blocos || '<div class="opacity-20 text-center py-10 uppercase font-black text-xs">Sem alertas</div>'}`;
     }
 
@@ -2517,6 +2547,7 @@ document.addEventListener('error', (e) => {
                         <div class="truncate">
                             <div class="font-black uppercase italic text-[13px] text-white leading-tight break-words pr-2">${esc(l.nome)}</div>
                             <div class="text-[8px] text-amber-500 font-bold uppercase">${(l.marcas || []).length ? (l.marcas.length + ' ' + plural(l.marcas.length, 'MARCA', 'MARCAS') + ' · ') : ''}${qtd} ${plural(qtd, 'PRODUTO', 'PRODUTOS')}</div>
+                            ${(() => { const d = diasDesdeUltimaVisita(l); return (d === null || d > DIAS_SEM_VISITA) ? `<div class="text-[8px] text-red-500 font-black uppercase">${d === null ? 'Sem visita há mais de 90 dias' : 'Sem visita há ' + d + ' dias'}</div>` : ''; })()}
                         </div>
                         <button data-act="renomearLoja" data-id="${esc(l.id)}" class="p-1 text-blue-400 opacity-60" aria-label="Renomear"><i data-lucide="pen-line" class="w-3.5 h-3.5"></i></button>
                     </div>
