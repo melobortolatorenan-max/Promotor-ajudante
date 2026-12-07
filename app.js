@@ -1882,6 +1882,7 @@ document.addEventListener('error', (e) => {
     const pendentes = { lojas: false, produtos: false, vencidos: false };   // alterações ainda não enviadas ao servidor
     let prontoProd = false;
     let view = { tab: 'h', lojaId: null, marcaId: null, prod: null, preLoja: null, preMarca: '', origem: null, origemMarca: null, busca: '' };
+    let checklistAberto = false;   // cartão do checklist na tela da loja: fechado por padrão
     let modoCriar = false;
     const ignorados = new Set(JSON.parse(sessionStorage.getItem('ign_venc') || '[]'));
 
@@ -2038,6 +2039,7 @@ document.addEventListener('error', (e) => {
 
     function ir(tab, extra = {}) {
         if (!['p', 'v'].includes(tab)) scanPendente = null;
+        checklistAberto = false;
         if (tab === 'c') setTimeout(carregarRecibos, 80);
         view = { tab, lojaId: null, marcaId: null, prod: null, preLoja: null, preMarca: '', origem: null, origemMarca: null, busca: '', ...extra };
         desenhar(true);
@@ -2691,7 +2693,10 @@ document.addEventListener('error', (e) => {
                     <i data-lucide="chevron-left" class="w-6 h-6 text-amber-500 shrink-0"></i>
                     <h2 class="font-black uppercase text-amber-500 italic text-lg truncate">${esc(l.nome)}</h2>
                 </button>
-                <button data-act="addMarca" data-id="${esc(l.id)}" class="bg-amber-500 text-gray-950 px-3 py-2 rounded-xl text-[10px] font-black uppercase">+ MARCA</button>
+                <div class="flex items-center gap-2 shrink-0 ml-2">
+                    <button data-act="checklistAbrir" data-id="${esc(l.id)}" class="bg-amber-500 text-gray-950 px-3 py-2 rounded-xl text-[10px] font-black uppercase">✓ CHECK LIST</button>
+                    <button data-act="addMarca" data-id="${esc(l.id)}" class="bg-amber-500 text-gray-950 px-3 py-2 rounded-xl text-[10px] font-black uppercase">+ MARCA</button>
+                </div>
             </div>
             ${(() => {
                 const i = infoDiaLoja(l);
@@ -2716,7 +2721,7 @@ document.addEventListener('error', (e) => {
                     : '';
                 return `<div class="card-app p-3 mb-2">${endTxt}<div class="text-[10px] text-gray-200 font-semibold">${ultTxt}</div><div class="text-[10px] text-gray-200 font-semibold mt-1">${proximaVisitaTxt(l)}</div>${validas.length > 1 ? `<div class="text-[10px] text-gray-400 mt-1">Visitas anteriores: ${validas.slice(1, 6).map(v => `${dataBR(v.data)} às ${v.hora}`).join(' · ')}</div>` : ''}${aviso}</div><div class="flex flex-wrap justify-start gap-2 mb-3">${acao}</div>`;
             })()}
-            ${htmlChecklist(l)}
+            ${checklistAberto ? htmlChecklist(l) : ''}
 ${(!l.endereco || enderecoEditando === l.id) ? `
             <div class="card-app p-3 mb-3"><label class="text-[9px] text-gray-500 font-black uppercase">Endereço da loja (para a rota)</label>
                 <input id="l-endereco" autocomplete="off" class="input-custom w-full mt-1" value="${esc(l.endereco || '')}" placeholder="Digite o nome da loja ou o endereço">
@@ -2756,9 +2761,9 @@ ${(!l.endereco || enderecoEditando === l.id) ? `
                         const cor = d <= 0 ? 'text-red-500' : d <= 5 ? 'text-amber-500' : 'text-gray-500';
                         const rot = d < 0 ? 'vencido' : d === 0 ? 'hoje' : d === 1 ? 'amanhã' : `em ${d} d`;
                         return `
-                        <div id="prod-${esc(it.id)}" class="flex justify-between items-center p-2 rounded-lg" style="background:#ffffff;border:1px solid #f59e0b">
-                            <div class="font-bold text-[11px] leading-tight" style="color:#111827">${fmt(it.data)} <span class="${cor} font-black uppercase text-[9px]">· ${rot}</span>
-                                <span class="font-medium block" style="color:#374151">${it.semQtd ? 'Sem quantidade informada' : 'Qtd: ' + esc(it.qtd)}</span>
+                        <div id="prod-${esc(it.id)}" class="linha-prod flex justify-between items-center p-2 rounded-lg" style="border:1px solid #f59e0b">
+                            <div class="lp-data font-bold text-[11px] leading-tight">${fmt(it.data)} <span class="${cor} font-black uppercase text-[9px]">· ${rot}</span>
+                                <span class="lp-qtd font-medium block">${it.semQtd ? 'Sem quantidade informada' : 'Qtd: ' + esc(it.qtd)}</span>
                             </div>
                             <div class="flex gap-3">
                                 <button data-act="editProd" data-id="${esc(it.id)}" class="p-1 text-blue-400" aria-label="Editar"><i data-lucide="pen-line" class="w-4 h-4"></i></button>
@@ -3713,6 +3718,7 @@ ${(!l.endereco || enderecoEditando === l.id) ? `
         pdvTrocarLoja: () => pdvListaLojas(null),
         visitaRegistrar: (d) => { if (navigator.vibrate) navigator.vibrate(30); visitaRegistrar(d.id); },
         desfazerVisitaHoje: (d) => desfazerVisitaHoje(d.id),
+        checklistAbrir: (d) => { checklistAberto = !checklistAberto; desenhar(false); },
         checklistToggle: (d) => {
             const l = lojas.find(x => x.id === d.id);
             if (!l || !uid) return;
