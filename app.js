@@ -2030,6 +2030,22 @@ document.addEventListener('error', (e) => {
     window.addEventListener('online', atualizarFaixaConexao);
     window.addEventListener('offline', atualizarFaixaConexao);
 
+    // Status do modo offline (service worker + arquivos guardados no aparelho), mostrado em Configurações
+    async function atualizarStatusOffline() {
+        const el = $('#offline-status'); if (!el) return;
+        try {
+            const sw = !!(navigator.serviceWorker && navigator.serviceWorker.controller);
+            let n = 0;
+            if ('caches' in window) {
+                const nomes = await caches.keys();
+                for (const nome of nomes) { const c = await caches.open(nome); n += (await c.keys()).length; }
+            }
+            el.textContent = sw
+                ? (n > 0 ? `Ativo · ${n} arquivo(s) guardado(s) no aparelho. Pode abrir sem internet.` : 'Ativo, mas ainda sem arquivos guardados. Toque em guardar abaixo.')
+                : 'Ainda não ativo neste aparelho. Abra o app com internet e toque em guardar abaixo.';
+        } catch (e) { el.textContent = 'Não consegui verificar. Tente de novo com internet.'; }
+    }
+
     // Service worker: guarda o app no aparelho para abrir e funcionar sem internet
     const HOSTS_CACHE = ['cdn.tailwindcss.com', 'unpkg.com', 'www.gstatic.com', 'fonts.googleapis.com', 'fonts.gstatic.com', 'raw.githubusercontent.com'];
     async function aquecerCache(forcar) {
@@ -2130,6 +2146,7 @@ document.addEventListener('error', (e) => {
         m.innerHTML = html;
         m.scrollTop = topo ? 0 : st;
         (window.lucide && lucide.createIcons());
+        if ($('#offline-status')) atualizarStatusOffline();
         if (view.busca) atualizarBusca();
     }
 
@@ -3374,6 +3391,12 @@ ${(!l.endereco || enderecoEditando === l.id) ? `
             ${jaInstalado() ? '' : `<button data-act="instalarApp" class="card-app p-4 mb-4 w-full text-left block"><div class="text-[9px] text-gray-500 font-black uppercase mb-1">Aplicativo</div><p class="text-[12px] text-gray-300">Instale o Promotor Ajudante na tela inicial do celular.</p></button>`}
             <button data-act="compactoAlternar" class="card-app p-4 mb-4 w-full text-left block"><div class="text-[9px] text-gray-500 font-black uppercase mb-1">Lista compacta</div><p class="text-[12px] text-gray-300">${localStorage.getItem('lista_compacta') === '1' ? 'Ativada (toque para desativar)' : 'Desativada (toque para ativar)'}</p></button>
             <button data-act="temaAlternar" class="card-app p-4 mb-4 w-full text-left block"><div class="text-[9px] text-gray-500 font-black uppercase mb-1">Tema</div><p class="text-white text-sm">${localStorage.getItem('tema') === 'claro' ? 'Claro (toque para escuro)' : 'Escuro (toque para claro)'}</p></button>
+            <div class="card-app p-4 mb-4">
+                <div class="text-[9px] text-gray-500 font-black uppercase mb-1">Modo offline</div>
+                <p id="offline-status" class="text-[12px] text-gray-300 mb-3">Verificando…</p>
+                <button data-act="offlineGuardar" class="w-full py-3 rounded-xl border border-amber-500 text-[10px] font-black uppercase text-amber-500">Guardar app no aparelho agora</button>
+                <p class="text-gray-500 text-[11px] leading-snug mt-2">Com o app guardado, ele abre e funciona sem internet. Visitas e alterações feitas sem internet são enviadas quando a conexão voltar.</p>
+            </div>
             <button data-act="textoAlternar" class="card-app p-4 mb-4 w-full text-left block"><div class="text-[9px] text-gray-500 font-black uppercase mb-1">Tamanho do texto</div><p class="text-[12px] text-gray-300">${localStorage.getItem('texto_grande') === '1' ? 'Grande (toque para normal)' : 'Normal (toque para grande)'}</p></button>
             <button data-act="compartilharResumo" class="card-app p-4 mb-4 w-full text-left block"><div class="text-[9px] text-gray-500 font-black uppercase mb-1">Resumo do dia</div><p class="text-[12px] text-gray-300">Enviar visitas e vencimentos de hoje pelo WhatsApp ou e-mail.</p></button>
             <button data-act="notasAbrir" class="card-app p-4 mb-4 w-full text-left block"><div class="text-[9px] text-gray-500 font-black uppercase mb-1">Bloco de notas</div><p class="text-[12px] text-gray-300">Anote suas ideias. Ficam salvas por <b class="text-red-500">12 horas</b>.</p></button>
@@ -3897,6 +3920,11 @@ ${(!l.endereco || enderecoEditando === l.id) ? `
         },
         verPlanos: () => abrirPlanos(),
         instalarApp: () => instalarApp(), instalarFechar: () => instalarFechar(), textoAlternar: () => textoAlternar(), temaAlternar: () => { localStorage.setItem('tema', localStorage.getItem('tema') === 'claro' ? 'escuro' : 'claro'); aplicarTema(); desenhar(true); },
+        offlineGuardar: async () => {
+            try { if (navigator.serviceWorker && navigator.serviceWorker.controller) navigator.serviceWorker.controller.postMessage('guardar-tudo'); } catch (_) {}
+            await aquecerCache(true);
+            setTimeout(() => { atualizarStatusOffline(); toast('App guardado no aparelho. Pode abrir sem internet.'); }, 2500);
+        },
         tutorialProximo: () => tutorialProximo(), tutorialFechar: () => tutorialFechar(), compartilharResumo: () => compartilharResumo(),
         redefinirAbrir: () => redefinirAbrir(), rsFechar: () => rsFechar(), rsEnviar: () => rsEnviar(), rsConfirmar: () => rsConfirmar(), rsSalvar: () => rsSalvar(),
         fecharPlanos: () => fecharPlanos(),
@@ -4582,6 +4610,9 @@ ${(!l.endereco || enderecoEditando === l.id) ? `
     }
     aplicarTema();
     onAuthStateChanged(auth, (user) => user ? entrar(user) : aoSair());
+    // O app iniciou: a partir daqui, uma restauração lenta da sessão ou dos dados
+    // (típico sem internet) não pode mais acionar a tela de erro do vigia.
+    window.__appOk = true;
     }
 
     (window.lucide && lucide.createIcons());

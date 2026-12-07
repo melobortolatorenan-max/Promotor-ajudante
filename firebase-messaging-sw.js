@@ -10,11 +10,10 @@ try {
   firebase.messaging();   // com o app fechado, o Firebase exibe a notificação e abre o link ao tocar
 } catch (e) { /* aparelho sem suporte a notificações: o app continua funcionando normalmente */ }
 
-const CACHE = 'promotor-ajudante-v8';
-const ESPERA_REDE_MS = 3000;   // com sinal fraco, depois de 3 s usa a cópia guardada no aparelho
+const CACHE = 'promotor-ajudante-v9';
 
-// Arquivos do próprio app (sempre tenta a internet primeiro, para pegar atualizações)
-const LOCAIS = ['./', 'index.html', 'styles.css', 'app.js', 'regras.mjs', 'vigia.js', 'firebase-config.js', 'manifest.json', 'logo.png'];
+// Arquivos do próprio app (abrem na hora pela cópia guardada; a internet atualiza em segundo plano)
+const LOCAIS = ['./', 'index.html', 'styles.css', 'app.js', 'regras.mjs', 'vigia.js', 'firebase-config.js', 'manifest.json', 'logo.png', 'robo.png', 'robo-login.png', 'logo-modo-claro.png', 'logo-abertura.png', 'icon-192.png', 'icon-512.png'];
 // Bibliotecas externas com versão fixa (ficam guardadas e abrem na hora)
 const HOSTS_CDN = ['unpkg.com', 'www.gstatic.com', 'fonts.googleapis.com', 'fonts.gstatic.com', 'raw.githubusercontent.com'];
 const CDN = [
@@ -31,12 +30,27 @@ async function baixar(url) {
   try { return await fetch(url, { mode: 'cors', credentials: 'omit' }); }
   catch (_) { return fetch(url, { mode: 'no-cors' }); }
 }
+async function guardarUm(url, cache) {
+  try {
+    const externo = url.indexOf('http') === 0 && new URL(url).origin !== self.location.origin;
+    const r = externo ? await baixar(url) : await fetch(url, { cache: 'reload' });
+    if (r && (r.ok || r.type === 'opaque')) { await cache.put(url, r); return true; }
+  } catch (_) {}
+  return false;
+}
+// Guarda tudo no aparelho; confere o que ficou faltando e tenta de novo
 async function guardarTudo() {
-  const c = await caches.open(CACHE);
-  await Promise.all([
-    ...LOCAIS.map(u => fetch(u, { cache: 'reload' }).then(r => (r.ok ? c.put(u, r) : null)).catch(() => {})),
-    ...CDN.map(u => baixar(u).then(r => (r && (r.ok || r.type === 'opaque') ? c.put(u, r) : null)).catch(() => {})),
-  ]);
+  const cache = await caches.open(CACHE);
+  const todos = [...LOCAIS, ...CDN];
+  for (let volta = 0; volta < 2; volta++) {
+    const faltando = [];
+    for (const u of todos) {
+      const tem = await cache.match(u, { ignoreSearch: true, ignoreVary: true });
+      if (!tem) faltando.push(u);
+    }
+    if (!faltando.length) return;
+    await Promise.all(faltando.map(u => guardarUm(u, cache)));
+  }
 }
 
 self.addEventListener('install', (e) => { self.skipWaiting(); e.waitUntil(guardarTudo()); });
@@ -49,20 +63,20 @@ self.addEventListener('activate', (e) => {
     janelas.forEach(j => j.postMessage('sw-ativo-v1'));   // a página guarda as bibliotecas que ainda faltam
   })());
 });
+// A página (botão "Guardar app no aparelho" em Configurações) pede para guardar tudo de novo
+self.addEventListener('message', (e) => { if (e.data === 'guardar-tudo') e.waitUntil(guardarTudo()); });
 
-// Internet primeiro (com limite de espera); se falhar ou demorar, usa a cópia do aparelho
-async function redeOuCache(req) {
+// Cópia do aparelho primeiro; a internet atualiza em segundo plano (abrir sem internet é instantâneo)
+async function cachePrimeiro(req) {
   const cache = await caches.open(CACHE);
-  const rede = fetch(req).then((r) => { if (r && r.ok) cache.put(req, r.clone()); return r; });
-  rede.catch(() => {});
-  try {
-    return await Promise.race([rede, new Promise((_, rej) => setTimeout(() => rej(new Error('lento')), ESPERA_REDE_MS))]);
-  } catch (_) {
-    const guardado = await cache.match(req, { ignoreSearch: true, ignoreVary: true })
-      || (req.mode === 'navigate' ? (await cache.match('./index.html', { ignoreVary: true }) || await cache.match('./', { ignoreVary: true })) : null);
-    if (guardado) return guardado;
-    return rede;   // não há cópia: espera a internet mesmo
-  }
+  const guardado = await cache.match(req, { ignoreSearch: true, ignoreVary: true });
+  const rede = fetch(req).then((r) => { if (r && r.ok) cache.put(req, r.clone()).catch(() => {}); return r; }).catch(() => null);
+  if (guardado) return guardado;
+  const limite = new Promise((res) => setTimeout(() => res(null), 6000));
+  const r = await Promise.race([rede, limite]);
+  if (r) return r;
+  if (req.mode === 'navigate') return (await cache.match('./index.html', { ignoreVary: true }) || await cache.match('./', { ignoreVary: true }));
+  throw new Error('sem-rede-sem-copia');
 }
 // Cópia do aparelho primeiro; se não houver, busca na internet e guarda
 async function cacheOuRede(req) {
@@ -81,7 +95,8 @@ self.addEventListener('fetch', (e) => {
   if (url.protocol !== 'http:' && url.protocol !== 'https:') return;
   if (url.origin === self.location.origin) {
     if (url.pathname.endsWith('firebase-messaging-sw.js')) return;
-    e.respondWith(redeOuCache(req));
+    if (url.pathname.startsWith('/api/')) return;   // cobrança e notificações passam direto, sem guardar resposta
+    e.respondWith(cachePrimeiro(req));
   } else if (HOSTS_CDN.includes(url.hostname)) {
     e.respondWith(cacheOuRede(req));
   }
