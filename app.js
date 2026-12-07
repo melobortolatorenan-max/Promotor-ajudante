@@ -739,18 +739,19 @@ document.addEventListener('error', (e) => {
         }
     }
     // Exporta lojas, produtos e vencidos em planilha (abre no Excel)
-    function exportarCsv() {
+    function exportarCsv(soVencendo) {
         registrarExport();
         const cel = (v) => { const t = String(v ?? '').replace(/"/g, '""'); return /[";\r\n]/.test(t) ? `"${t}"` : t; };
         const nomeLoja = (id) => (lojas.find(l => l.id === id) || {}).nome || '';
         const nomeMarca = (lojaId, marcaId) => { const l = lojas.find(x => x.id === lojaId); const m = l && (l.marcas || []).find(x => x.id === marcaId); return m ? m.nome : 'Sem marca'; };
-        const linhas = [['PRODUTOS'], ['Loja', 'Marca', 'Setor', 'Produto', 'Validade', 'Quantidade', 'Codigo de barras']];
-        produtos.forEach(p => linhas.push([nomeLoja(p.lojaId), nomeMarca(p.lojaId, p.marcaId), p.setor || '', p.nome, p.data, p.semQtd ? '' : p.qtd, p.codigo || '']));
+        const listaProdutos = soVencendo ? produtos.filter(p => { const d = diasAte(p.data); return d >= 0 && d <= 7; }).sort((a, b) => (a.data || '').localeCompare(b.data || '')) : produtos;
+        const linhas = [[soVencendo ? 'VENCENDO EM 7 DIAS' : 'PRODUTOS'], ['Loja', 'Marca', 'Setor', 'Produto', 'Validade', 'Quantidade', 'Codigo de barras']];
+        listaProdutos.forEach(p => linhas.push([nomeLoja(p.lojaId), nomeMarca(p.lojaId, p.marcaId), p.setor || '', p.nome, p.data, p.semQtd ? '' : p.qtd, p.codigo || '']));
         linhas.push([], ['VENCIDOS'], ['Loja', 'Marca', 'Produto', 'Vencimento', 'Retirada', 'Quantidade', 'Motivo']);
         vencidos.forEach(v => linhas.push([nomeLoja(v.lojaId), nomeMarca(v.lojaId, v.marcaId), v.nome, v.dataVenc, v.dataRetirada, v.qtd, v.motivo || '']));
         const csv = '\ufeff' + linhas.map(l => l.map(cel).join(';')).join('\r\n');
         const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
-        const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'Promotor Ajudante - dados.csv';
+        const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = soVencendo ? 'Promotor Ajudante - vencendo.csv' : 'Promotor Ajudante - dados.csv';
         document.body.appendChild(a); a.click();
         setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 4000);
     }
@@ -926,7 +927,7 @@ document.addEventListener('error', (e) => {
             const cancelada = mensal && perfilAcesso.assinatura && perfilAcesso.assinatura.status === 'cancelada';
             return `<div class="card-app p-4 mb-4">
                 <div class="text-[9px] text-gray-500 font-black uppercase mb-2">Assinatura</div>
-                <p class="text-[12px] text-gray-300 leading-relaxed">Plano <b class="text-white">${mensal ? 'mensal' : 'anual'}</b><br>Valor: <b class="text-white">${mensal ? 'R$ ' + PRECO_MENSAL_TXT + ' por mês' : 'R$ ' + PRECO_ANUAL_TXT + ' pago de uma vez'}</b><br>Assinado em: <b class="text-white">${inicio ? inicio.toLocaleDateString('pt-BR') : '-'}</b><br>Tempo de uso: <b class="text-white">${meses} ${meses === 1 ? 'mês' : 'meses'}</b><br>Acesso até: <b class="text-white">${dataBR(perfilAcesso.acessoAte)}</b></p>
+                <p class="text-[12px] text-gray-300 leading-relaxed">Plano <b class="text-white">${mensal ? 'mensal' : 'anual'}</b><br>Valor: <b class="text-white">${mensal ? 'R$ ' + PRECO_MENSAL_TXT + ' por mês' : 'R$ ' + PRECO_ANUAL_TXT + ' pago de uma vez'}</b><br>Assinado em: <b class="text-white">${inicio ? inicio.toLocaleDateString('pt-BR') : '-'}</b><br>Tempo de uso: <b class="text-white">${meses} ${meses === 1 ? 'mês' : 'meses'}</b><br>Acesso até: <b class="text-white">${dataBR(perfilAcesso.acessoAte)}</b>${!cancelada ? `<br>${mensal ? 'Próxima cobrança' : 'Renovação'}: <b class="text-white">${dataBR(perfilAcesso.acessoAte)}</b>` : ''}</p>
                 ${mensal && !cancelada ? `<button data-act="cancelarAssinatura" class="mt-3 w-full py-3 rounded-xl border border-red-900/50 text-[10px] font-black uppercase text-red-500">Cancelar assinatura</button>` : ''}
                 ${cancelada ? `<p class="mt-3 text-[11px] text-gray-500">Assinatura cancelada. O acesso segue até a data acima.</p>` : ''}
                 <div class="mt-4 border-t border-gray-800 pt-3"><div class="text-[9px] text-gray-500 font-black uppercase mb-2">Recibos</div><div id="recibos-lista" class="text-[12px] text-gray-400">Carregando...</div></div>
@@ -1052,22 +1053,24 @@ document.addEventListener('error', (e) => {
         const hits = [];
         const vistosBusca = new Set();
         const normBusca = (t) => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
+        // menor validade do mesmo produto nesta loja (a chave ignora a data, então pode haver vários lotes)
+        const menorVenc = (lojaId, nome) => { const n = normBusca(nome); const ds = produtos.filter(x => x.lojaId === lojaId && normBusca(x.nome) === n && x.data).map(x => x.data); return ds.length ? ds.sort()[0] : null; };
         const pushHit = (h, chave) => { if (vistosBusca.has(chave)) return; vistosBusca.add(chave); hits.push(h); };
         lojas.forEach(l => { if ((l.nome || '').toLowerCase().includes(q)) pushHit({ t: 'Loja', n: l.nome, lojaId: l.id, marcaId: null }, 'l:' + l.id); });
         // Chave SEM a data: o mesmo produto na mesma loja com vencimentos diferentes
         // (ex.: Hotdog com lotes em 05/12 e 06/12) é UM resultado só. A v1 incluía
         // p.data na chave, por isso a duplicação persistia mesmo com o pushHit no ar.
-        produtos.forEach(p => { if ((p.nome || '').toLowerCase().includes(q) || (p.codigo && p.codigo === q)) pushHit({ t: 'Produto', n: p.nome, sub: nomeLoja(p.lojaId), lojaId: p.lojaId, marcaId: p.marcaId || null, prodId: p.id }, 'p:' + p.lojaId + '|' + normBusca(p.nome)); });
+        produtos.forEach(p => { if ((p.nome || '').toLowerCase().includes(q) || (p.codigo && p.codigo === q)) pushHit({ t: 'Produto', n: p.nome, sub: nomeLoja(p.lojaId), venc: menorVenc(p.lojaId, p.nome), lojaId: p.lojaId, marcaId: p.marcaId || null, prodId: p.id }, 'p:' + p.lojaId + '|' + normBusca(p.nome)); });
         if (!hits.length && q.length >= 3) {
             const tol = q.length > 5 ? 2 : 1;
             const norm = (t) => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
             produtos.forEach(p => {
                 const palavras = norm(p.nome).split(/\s+/);
-                if (palavras.some(w => distancia(w.slice(0, norm(q).length), norm(q)) <= tol)) pushHit({ t: 'Produto', n: p.nome, sub: nomeLoja(p.lojaId), lojaId: p.lojaId, marcaId: p.marcaId, prodId: p.id }, 'p:' + p.lojaId + '|' + normBusca(p.nome));
+                if (palavras.some(w => distancia(w.slice(0, norm(q).length), norm(q)) <= tol)) pushHit({ t: 'Produto', n: p.nome, sub: nomeLoja(p.lojaId), venc: menorVenc(p.lojaId, p.nome), lojaId: p.lojaId, marcaId: p.marcaId, prodId: p.id }, 'p:' + p.lojaId + '|' + normBusca(p.nome));
             });
         }
         buscaHits = hits.slice(0, 40);
-        $('#busca-res').innerHTML = buscaHits.map((h, i) => `<button data-act="buscaIr" data-i="${i}" class="w-full text-left p-3 rounded-xl border border-gray-800 mb-2"><div class="text-[9px] text-gray-500 font-black uppercase">${h.t}${h.sub ? ' · ' + esc(h.sub) : ''}</div><div class="text-sm font-bold" style="color:#ffffff">${esc(h.n)}</div></button>`).join('') || '<p class="text-gray-500 text-[11px]">Nada encontrado.</p>';
+        $('#busca-res').innerHTML = buscaHits.map((h, i) => `<button data-act="buscaIr" data-i="${i}" class="w-full text-left p-3 rounded-xl border border-gray-800 mb-2"><div class="text-[9px] text-gray-500 font-black uppercase">${h.t}${h.sub ? ' · ' + esc(h.sub) : ''}${h.venc ? ' · vence ' + dataBR(h.venc) : ''}</div><div class="text-sm font-bold" style="color:#ffffff">${esc(h.n)}</div></button>`).join('') || '<p class="text-gray-500 text-[11px]">Nada encontrado.</p>';
     }
     function buscaIr(i) {
         const h = buscaHits[i]; if (!h) return;
@@ -2606,7 +2609,7 @@ document.addEventListener('error', (e) => {
                 const endTxt = l.endereco
                     ? `<div class="flex items-center gap-2 text-[10px] text-gray-400 mb-2"><span class="flex-1">${esc(l.endereco)}</span><button data-act="enderecoEditar" data-id="${esc(l.id)}" class="text-amber-500 p-1" aria-label="Editar endereço"><i data-lucide="pencil" class="w-3 h-3"></i></button></div>`
                     : '';
-                return `<div class="card-app p-3 mb-2">${endTxt}<div class="text-[10px] text-gray-200 font-semibold">${ultTxt}</div><div class="text-[10px] text-gray-200 font-semibold mt-1">${proximaVisitaTxt(l)}</div>${aviso}</div><div class="flex flex-wrap justify-start gap-2 mb-3">${acao}</div>`;
+                return `<div class="card-app p-3 mb-2">${endTxt}<div class="text-[10px] text-gray-200 font-semibold">${ultTxt}</div><div class="text-[10px] text-gray-200 font-semibold mt-1">${proximaVisitaTxt(l)}</div>${validas.length > 1 ? `<div class="text-[10px] text-gray-400 mt-1">Visitas anteriores: ${validas.slice(1, 6).map(v => `${dataBR(v.data)} às ${v.hora}`).join(' · ')}</div>` : ''}${aviso}</div><div class="flex flex-wrap justify-start gap-2 mb-3">${acao}</div>`;
             })()}
 ${(!l.endereco || enderecoEditando === l.id) ? `
             <div class="card-app p-3 mb-3"><label class="text-[9px] text-gray-500 font-black uppercase">Endereço da loja (para a rota)</label>
@@ -3167,6 +3170,7 @@ ${(!l.endereco || enderecoEditando === l.id) ? `
             <button data-act="contaSub" data-sub="sup" class="card-app w-full p-4 mb-3 flex items-center justify-between text-left"><div><div class="text-white font-black italic uppercase text-sm">Superiores e relatório</div><div class="text-gray-500 text-[11px]">Quem recebe o relatório semanal</div></div><i data-lucide="chevron-right" class="w-5 h-5 text-amber-500"></i></button>
             ${htmlAcaoCard('Registros', 'Relatório de vencidos', `${vencMes().length} ${plural(vencMes().length, 'item retirado', 'itens retirados')} neste mês`, 'abrirRelVenc')}
             ${htmlAcaoCard('Dados', 'Exportar planilha', 'Produtos e vencidos em CSV', 'exportarDados')}
+            ${htmlAcaoCard('Dados', 'Exportar só vencendo', 'Produtos que vencem em 7 dias em CSV', 'exportarVencendo')}
             ${htmlAcaoCard('Relatório', 'Relatório em PDF', 'Vencidos do mês para imprimir ou salvar', 'exportarPdf')}
             ${htmlAcaoCard('Lojas', 'Planograma lojas', lojas.length + ' lojas', 'planogramaAbrir')}`;
         if (contaSub === 'sup') return `${voltar}
@@ -3219,6 +3223,7 @@ ${(!l.endereco || enderecoEditando === l.id) ? `
             </button>
             ${htmlAcaoCard('Produtos', 'Código de barras cadastrados', produtos.filter(p => p.codigo).length + ' códigos', 'codigosAbrir')}
             ${htmlAcaoCard('Dados', 'Exportar planilha', 'Produtos e vencidos em CSV', 'exportarDados')}
+            ${htmlAcaoCard('Dados', 'Exportar só vencendo', 'Produtos que vencem em 7 dias em CSV', 'exportarVencendo')}
             ${htmlAcaoCard('Relatório', 'Relatório em PDF', 'Vencidos do mês para imprimir ou salvar', 'exportarPdf')}
             ${htmlAcaoCard('Lojas', 'Planograma lojas', lojas.length + ' lojas', 'planogramaAbrir')}
             ${htmlAcaoCard('Resumo', 'Resumo do dia', 'Retiradas e cadastros por dia', 'resumoAbrir')}
@@ -3674,7 +3679,7 @@ ${(!l.endereco || enderecoEditando === l.id) ? `
         buscaFechar: () => buscaFechar(),
         buscaIr: (d) => buscaIr(Number(d.i)),
         toggleContraste: () => toggleContraste(),
-        exportarDados: () => exportarCsv(), exportarCodigosCsv: () => exportarCodigosCsv(),
+        exportarDados: () => exportarCsv(), exportarVencendo: () => exportarCsv(true), exportarCodigosCsv: () => exportarCodigosCsv(),
         legal: (d) => abrirLegal(d.aba),
         legalFechar: () => fecharLegal(),
         pagarPlano: async (d) => {
