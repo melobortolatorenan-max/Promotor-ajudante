@@ -1763,6 +1763,42 @@ document.addEventListener('error', (e) => {
             await fetch('/api/notificar-aprovador', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + t }, body: JSON.stringify({ id }) });
         } catch (e) { console.warn('aviso ao aprovador:', e); }
     }
+    // ---- Rota concluída (aviso à agência) ----
+    // Mesma regra que a agência usa em Equipe Hoje: previstas = lojas com dia
+    // de visita hoje (sem as adiadas) + extras de hoje; resolvidas = visitas
+    // válidas + sem-visita com motivo + adiadas. Quando fica completa pela
+    // primeira vez no dia, grava o registro do dia (doc id = uid_data, uma
+    // só por dia) e avisa a agência pelo mesmo canal do pedido de aprovação
+    // (doc + API que envia FCM). O selo da agência lê esse registro.
+    async function verificarRotaConcluida() {
+        if (!uid || !lojas.length) return;
+        const hoje = isoLocal(new Date()), dia = new Date().getDay();
+        const previstas = new Set([
+            ...lojas.filter(l => diasDaLoja(l).includes(dia) && !visitas.some(v => v.lojaId === l.id && v.data === hoje && v.adiadaPara)).map(l => l.id),
+            ...visitas.filter(v => v.extra && v.data === hoje).map(v => v.lojaId),
+        ]);
+        if (!previstas.size) return;
+        const feitas = new Set(visitas.filter(v => v.data === hoje && !v.semVisita && !v.extra).map(v => v.lojaId));
+        const semVisita = new Set(visitas.filter(v => v.data === hoje && v.semVisita && !v.adiadaPara).map(v => v.lojaId));
+        const adiadas = new Set(visitas.filter(v => v.data === hoje && v.adiadaPara).map(v => v.lojaId));
+        if (new Set([...feitas, ...semVisita, ...adiadas]).size < previstas.size) return;
+        const ag = convitesTodos().find(c => c.status === 'aceito' && c.agenciaUid);
+        if (!ag) return;
+        const id = uid + '_' + hoje;
+        try {
+            const ref = doc(db, 'rotasConcluidas', id);
+            if ((await getDoc(ref)).exists()) return;   // já avisado hoje
+            const agora = new Date(), hora = `${String(agora.getHours()).padStart(2, '0')}:${String(agora.getMinutes()).padStart(2, '0')}`;
+            await setDoc(ref, { promotorUid: uid, promotorNome: nomeDoPromotor(), agenciaUid: ag.agenciaUid, agenciaEmail: (ag.agenciaEmail || '').toLowerCase(), data: hoje, hora, total: previstas.size, feitas: feitas.size, criadoEm: serverTimestamp() });
+            notificarRotaConcluida(id);
+        } catch (e) { console.warn('rota concluída:', e); }
+    }
+    async function notificarRotaConcluida(id) {
+        try {
+            const t = await auth.currentUser.getIdToken();
+            await fetch('/api/notificar-rota-concluida', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + t }, body: JSON.stringify({ id }) });
+        } catch (e) { console.warn('aviso de rota concluída:', e); }
+    }
     // Aplica no promotor o que a agência aprovou (ou só marca como lido, se recusou)
     const solicitacoesAplicando = new Set();
     async function aplicarSolicitacoes() {
@@ -4394,6 +4430,7 @@ ${(!l.endereco || enderecoEditando === l.id) ? `
         vencErro = '';
         unsubs.push(onSnapshot(query(collection(db, 'users', uid, 'visitas'), where('data', '>=', isoLocal(new Date(Date.now() - 90 * 86400000)))), (snap) => {
             visitas = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+            verificarRotaConcluida();
             if (view.tab === 'l' || view.tab === 'c' || view.tab === 'h') desenhar(false);
         }));
         const baterPresenca = () => setDoc(doc(db, 'presenca', uid), { ultimo: serverTimestamp() }).catch(() => {});
