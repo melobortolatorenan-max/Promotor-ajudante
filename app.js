@@ -1852,6 +1852,25 @@ document.addEventListener('error', (e) => {
     function nomeDoPromotor() {
         return (perfilAcesso && perfilAcesso.nome) || (userInfo && userInfo.displayName) || (userInfo && userInfo.email) || 'Promotor';
     }
+    // Tela dedicada de aceitar convite por link (WhatsApp): abre direto ao entrar pelo link
+    function htmlConviteDedicado() {
+        const c = (conviteLinkRecebido && convitePendente(conviteLinkRecebido)) ? conviteLinkRecebido : null;
+        if (!c) return htmlHome();
+        return `<div class="pt-4">
+            <div class="card-app p-5">
+                <div class="w-12 h-12 rounded-full bg-amber-500 flex items-center justify-center mb-4"><span class="text-black text-2xl font-black">✓</span></div>
+                <div class="text-white font-black text-xl leading-snug mb-2">${esc(c.agenciaNome || 'Agência')} convidou você para a equipe</div>
+                <div class="text-gray-400 text-sm mb-1">Aceite no app para começar a receber lojas.</div>
+                <div class="text-gray-500 text-xs mb-1">${esc(c.agenciaEmail || '')}</div>
+                <div class="text-gray-500 text-xs mb-5">Vale 15 dias</div>
+                <div class="grid grid-cols-1 gap-2">
+                    <button data-act="conviteAceitar" data-agencia="${esc(c.agenciaUid)}" data-codigo="${esc(c.codigo || '')}" class="py-3 rounded-xl bg-amber-500 text-black text-[11px] font-black uppercase">Aceitar</button>
+                    <button data-act="conviteRecusar" data-agencia="${esc(c.agenciaUid)}" data-codigo="${esc(c.codigo || '')}" class="py-3 rounded-xl border border-gray-700 text-gray-300 text-[11px] font-black uppercase">Recusar</button>
+                </div>
+                <button data-act="conviteDepois" class="w-full text-center text-amber-500 text-[11px] font-black uppercase mt-4">Ver depois →</button>
+            </div>
+        </div>`;
+    }
     async function conviteResponder(agenciaUid, status, codigo) {
         const c = convitesTodos().find(x => x.agenciaUid === agenciaUid && (!codigo || x.codigo === codigo) && convitePendente(x));
         if (!c) return;
@@ -1872,6 +1891,7 @@ document.addEventListener('error', (e) => {
                 updateDoc(doc(db, 'agencias', agenciaUid, 'convites', emailProm), { status, respondidoEm: serverTimestamp() }).catch(() => {});
             }
             toast(status === 'aceito' ? 'Convite aceito. A agência já pode ver você.' : 'Convite recusado.');
+            if (view.tab === 'convite') ir('h');
         } catch (e) { console.error(e); toast('Não consegui responder ao convite.'); }
     }
     // Convite por link (WhatsApp): ?convite=CODIGO na URL, após o login
@@ -1886,7 +1906,8 @@ document.addEventListener('error', (e) => {
             const exp = v.expiraEm && v.expiraEm.toDate ? v.expiraEm.toDate() : null;
             if (exp && exp <= new Date()) return;
             conviteLinkRecebido = { agenciaUid: v.agenciaUid, agenciaNome: v.agenciaNome, agenciaEmail: v.agenciaEmail, status: 'pendente', expiraEm: v.expiraEm, viaLink: true, codigo };
-            if (view.tab === 'h' || view.tab === 'c') desenhar(false);
+            if (view.tab === 'h') ir('convite');
+            else if (view.tab === 'c') desenhar(false);
         } catch (e) { console.error(e); }
     }
     // linha por baixo do menu: percorre a borda inferior e sobe um pouco sob o item selecionado
@@ -2079,13 +2100,13 @@ document.addEventListener('error', (e) => {
         if (tab === 'c') setTimeout(carregarRecibos, 80);
         view = { tab, lojaId: null, marcaId: null, prod: null, preLoja: null, preMarca: '', origem: null, origemMarca: null, busca: '', ...extra };
         desenhar(true);
-        if (tab !== 'p' && tab !== 'c' && tab !== 'v' && tab !== 'cap') setTimeout(verificarVencidos, 300);
+        if (tab !== 'p' && tab !== 'c' && tab !== 'v' && tab !== 'cap' && tab !== 'convite') setTimeout(verificarVencidos, 300);
     }
 
     // Redesenha após mudanças vindas do banco, sem atrapalhar formulários abertos
     function atualizar() {
         if (!uid) return;
-        if (view.tab === 'p' || view.tab === 'c' || view.tab === 'v' || view.tab === 'cap') return;
+        if (view.tab === 'p' || view.tab === 'c' || view.tab === 'v' || view.tab === 'cap' || view.tab === 'convite') return;
         if (document.activeElement && document.activeElement.id === 'busca') { atualizarBusca(); return; }
         desenhar(false);
     }
@@ -2104,6 +2125,7 @@ document.addEventListener('error', (e) => {
         else if (view.tab === 'v') html = barraCadastro('v') + htmlVencForm();
         else if (view.tab === 'r') html = htmlRelVenc();
         else if (view.tab === 'cap') html = htmlCap();
+        else if (view.tab === 'convite') html = htmlConviteDedicado();
         else html = htmlConta();
         m.innerHTML = html;
         m.scrollTop = topo ? 0 : st;
@@ -3749,6 +3771,7 @@ ${(!l.endereco || enderecoEditando === l.id) ? `
         verConvites: () => ir('c'),
         conviteAceitar: (d) => conviteResponder(d.agencia, 'aceito', d.codigo),
         conviteRecusar: (d) => conviteResponder(d.agencia, 'recusado', d.codigo),
+        conviteDepois: () => ir('h'),
         pdvEscolherLoja: (d) => pdvEscolherLoja(d.id),
         pdvLojaFechar: () => pdvLojaCancelar(),
         pdvTrocarLoja: () => pdvListaLojas(null),
