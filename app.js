@@ -17,7 +17,7 @@ document.addEventListener('error', (e) => {
         from "https://www.gstatic.com/firebasejs/10.14.1/firebase-messaging.js";
 
     /* ================= utilidades ================= */
-    const VERSAO_APP = 'v62';
+    const VERSAO_APP = 'v63';
     const elVersao = document.getElementById('versao-login'); if (elVersao) elVersao.textContent = VERSAO_APP;
     const API_BASE = 'https://promotor-ajudante.vercel.app';
     const SETORES = ['Bebidas', 'Doces', 'Higiene', 'Laticínios', 'Leites', 'Limpeza', 'Massas congeladas', 'Molhos', 'Pães', 'Salgadinhos', 'Temperos'];
@@ -25,6 +25,7 @@ document.addEventListener('error', (e) => {
     const $ = (s) => document.querySelector(s);
     const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
     const fmt = (d) => d.split('-').reverse().join('/');
+    const fmtBR = fmt;   // mesmo formato (DD/MM/AAAA); usado na grade do "Adiar visita" e no resumo do dia
     // dias entre hoje (fuso do aparelho) e a data 'AAAA-MM-DD'. Negativo = já venceu.
     const mesAtualISO = () => isoLocal(new Date()).slice(0, 7);
     // Só valem os registros do mês corrente; os de meses anteriores são apagados automaticamente
@@ -845,8 +846,7 @@ document.addEventListener('error', (e) => {
         if (!l || !uid) return;
         const ag = new Date();
         if (temAprovador()) {
-            await pedirAprovacao('sem_visita', l.id, l.nome, { motivo, data: isoLocal(ag), hora: `${String(ag.getHours()).padStart(2, '0')}:${String(ag.getMinutes()).padStart(2, '0')}` });
-            svFechar();
+            if (await pedirAprovacao('sem_visita', l.id, l.nome, { motivo, data: isoLocal(ag), hora: `${String(ag.getHours()).padStart(2, '0')}:${String(ag.getMinutes()).padStart(2, '0')}` })) svFechar();
             return;
         }
         try {
@@ -1103,7 +1103,7 @@ document.addEventListener('error', (e) => {
         const l = lojas.find(x => x.id === d.loja); if (!l) return;
         const dia = Number(d.dia), atual = diasDaLoja(l);
         const novo = atual.includes(dia) ? atual.filter(x => x !== dia) : [...atual, dia].sort((a, b) => a - b);
-        if (temAprovador()) { pedirAprovacao('dias', l.id, l.nome, { dias: novo }).catch(erroDb); return; }
+        if (temAprovador()) { pedirAprovacao('dias', l.id, l.nome, { dias: novo }); return; }
         updateDoc(doc(colLojas(), l.id), { diasVisita: novo, diaVisita: null }).catch(erroDb);
     }
     // Tabela de códigos cadastrados: produto, marca, imagem do código e número (ordem alfabética)
@@ -1748,14 +1748,21 @@ document.addEventListener('error', (e) => {
     const temAprovador = () => aprovadoresDoPromotor().length > 0;
     const solicitacaoPendente = (lojaId, tipo) => solicitacoes.some(s => s.status === 'pendente' && s.lojaId === lojaId && (!tipo || s.tipo === tipo));
     async function pedirAprovacao(tipo, lojaId, lojaNome, payload) {
-        const ref = addDoc(collection(db, 'solicitacoes'), {
-            tipo, lojaId, lojaNome, payload,
-            promotorUid: uid, promotorNome: (userInfo && userInfo.displayName) || '',
-            aprovadores: aprovadoresDoPromotor(), status: 'pendente', applied: false,
-            criadoEm: serverTimestamp(),
-        });
-        toast('Enviado para aprovação da agência.');
-        ref.then(r => notificarAprovadores(r.id)).catch(() => {});
+        try {
+            const ref = await addDoc(collection(db, 'solicitacoes'), {
+                tipo, lojaId, lojaNome, payload,
+                promotorUid: uid, promotorNome: (userInfo && userInfo.displayName) || '',
+                aprovadores: aprovadoresDoPromotor(), status: 'pendente', applied: false,
+                criadoEm: serverTimestamp(),
+            });
+            toast('Enviado para aprovação da agência.');
+            notificarAprovadores(ref.id);
+            return true;
+        } catch (e) {
+            console.error('pedir aprovação:', e);
+            toast('Não consegui enviar para aprovação. Tente de novo.');
+            return false;
+        }
     }
     async function notificarAprovadores(id) {
         try {
@@ -2425,8 +2432,7 @@ document.addEventListener('error', (e) => {
         const ov = document.getElementById('adiar-ov'); if (!ov || !uid) return;
         const l = lojas.find(x => x.id === ov.dataset.id); if (!l) return;
         if (temAprovador()) {
-            await pedirAprovacao('adiar', l.id, l.nome, { de: isoLocal(new Date()), para: dia });
-            adiarFechar();
+            if (await pedirAprovacao('adiar', l.id, l.nome, { de: isoLocal(new Date()), para: dia })) adiarFechar();
             return;
         }
         const hoje = isoLocal(new Date()), agora = new Date();
