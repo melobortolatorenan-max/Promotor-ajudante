@@ -17,7 +17,7 @@ document.addEventListener('error', (e) => {
         from "https://www.gstatic.com/firebasejs/10.14.1/firebase-messaging.js";
 
     /* ================= utilidades ================= */
-    const VERSAO_APP = 'v61';
+    const VERSAO_APP = 'v62';
     const elVersao = document.getElementById('versao-login'); if (elVersao) elVersao.textContent = VERSAO_APP;
     const API_BASE = 'https://promotor-ajudante.vercel.app';
     const SETORES = ['Bebidas', 'Doces', 'Higiene', 'Laticínios', 'Leites', 'Limpeza', 'Massas congeladas', 'Molhos', 'Pães', 'Salgadinhos', 'Temperos'];
@@ -666,7 +666,7 @@ document.addEventListener('error', (e) => {
 
     /* ---- termos, privacidade e reembolso ---- */
     const VERSAO_TERMOS = '2026-11-08';
-    const CONTATO_LEGAL = 'melobortolato.renan@gmail.com';
+    const CONTATO_LEGAL = 'sac.ajudante@gmail.com';
     const RESPONSAVEL_LEGAL = 'Renan Melo Bortolato';
     const EMPRESA_LEGAL = 'Melo Staff';
     const CNPJ_LEGAL = '47.128.136/0001-45';
@@ -3455,6 +3455,7 @@ ${(!l.endereco || enderecoEditando === l.id) ? `
             <button data-act="excluirConta" class="w-full py-3 text-[10px] font-black text-red-500 uppercase">EXCLUIR MINHA CONTA</button>
             <button data-act="redefinirAbrir" class="w-full py-2 text-[10px] font-bold text-gray-600 uppercase">Redefinir senha</button>
             <button data-act="legal" data-aba="termos" class="w-full py-3 text-[10px] font-black text-gray-500 uppercase">TERMOS, PRIVACIDADE E REEMBOLSO</button>
+            <a href="https://www.instagram.com/promotorajudante" target="_blank" rel="noopener" class="w-full py-3 text-[10px] font-black text-gray-400 uppercase flex items-center justify-center gap-2"><i data-lucide="instagram" class="w-4 h-4"></i>Instagram do app · @promotorajudante</a>
             <button data-act="sair" class="w-full py-4 rounded-xl border border-red-900/50 text-[10px] font-black uppercase text-red-500 mt-2">SAIR DA CONTA</button>
             <p class="text-center text-[9px] text-gray-700 mt-6 uppercase font-bold">Promotor Ajudante · ${VERSAO_APP}</p>
             <div class="text-center mt-8 mb-2 select-none pointer-events-none" style="opacity:.5">
@@ -4081,9 +4082,9 @@ ${(!l.endereco || enderecoEditando === l.id) ? `
     }
 
     /* ================= CAP: Central de Atendimento ao Promotor ================= */
-    const CAP_EMAIL = 'melobortolato.renan@gmail.com';
-    // Chave gratuita do Web3Forms (https://web3forms.com): informe o e-mail acima, copie a chave recebida e cole aqui.
-    const CAP_WEB3FORMS_KEY = '770f41c3-0ca4-443e-b697-878e0dc88ff6';
+    const CAP_EMAIL = 'sac.ajudante@gmail.com';
+    // Chave do Web3Forms (https://web3forms.com), formulário "Promotor Ajudante SAC": as mensagens do CAP, avaliações e alertas de pagamento caem no e-mail acima.
+    const CAP_WEB3FORMS_KEY = 'f4faf437-6a87-4ad6-911b-7a6c73edd545';
     const CAP_TIPOS = [['sugestao', 'Sugestões', 'lightbulb'], ['erro', 'Erros/falha', 'bug'], ['duvida', 'Dúvidas', 'circle-help']];
     let cap = { tipo: '', enviando: false };
     function htmlCapTipos() {
