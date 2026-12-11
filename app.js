@@ -17,7 +17,7 @@ document.addEventListener('error', (e) => {
         from "https://www.gstatic.com/firebasejs/10.14.1/firebase-messaging.js";
 
     /* ================= utilidades ================= */
-    const VERSAO_APP = 'v63';
+    const VERSAO_APP = 'v64';
     const elVersao = document.getElementById('versao-login'); if (elVersao) elVersao.textContent = VERSAO_APP;
     const API_BASE = 'https://promotor-ajudante.vercel.app';
     const SETORES = ['Bebidas', 'Doces', 'Higiene', 'Laticínios', 'Leites', 'Limpeza', 'Massas congeladas', 'Molhos', 'Pães', 'Salgadinhos', 'Temperos'];
@@ -3346,7 +3346,6 @@ ${(!l.endereco || enderecoEditando === l.id) ? `
             ${htmlAcaoCard('Lojas', 'Lojas cadastradas', lojas.length + ' ' + plural(lojas.length, 'loja', 'lojas'), 'popupLojas')}
             ${htmlAcaoCard('Produtos', 'Produtos cadastrados', produtos.length + ' ' + plural(produtos.length, 'produto', 'produtos'), 'popupProdutos')}
             <div class="text-[9px] text-gray-500 font-black uppercase mt-4 mb-2">Rota e dia</div>
-            ${htmlAcaoCard('Rota', 'Rota do dia', 'Lojas atendidas e as que faltam hoje', 'rotaPopup')}
             ${htmlAcaoCard('Resumo', 'Resumo do dia', 'Retiradas e cadastros por dia', 'resumoAbrir')}
             <div class="text-[9px] text-gray-500 font-black uppercase mt-4 mb-2">Documentos e conta</div>
             <button data-act="legal" data-aba="termos" class="card-app w-full p-4 mb-3 text-left"><div class="text-white font-black italic uppercase text-sm">Termo de uso</div></button>
@@ -3374,7 +3373,8 @@ ${(!l.endereco || enderecoEditando === l.id) ? `
             <h2 class="text-amber-500 font-black italic uppercase text-lg mb-4">Configurações</h2>
             ${htmlAcaoCard('Produtos', 'Código de barras cadastrados', produtos.filter(p => p.codigo).length + ' códigos', 'codigosAbrir')}
             <button data-act="notasAbrir" class="card-app p-4 mb-3 w-full text-left block"><div class="text-[9px] text-gray-500 font-black uppercase mb-1">Bloco de notas</div><p class="text-[12px] text-gray-300">Anote suas ideias. Ficam salvas por 12 horas.</p></button>
-            ${menu('conta', 'Minha conta', 'Nome, plano, resumo do dia e rota')}
+            ${menu('conta', 'Minha conta', 'Nome, plano e resumo do dia')}
+            ${htmlAcaoCard('Rota', 'Rota do dia', 'Lojas atendidas e as que faltam hoje', 'rotaPopup')}
             ${menu('info', 'Relatórios', 'Vencidos, dia, semana, mês e planograma')}
             ${menu('pref', 'Preferências', 'Texto, notificações, avaliação e ajuda')}
             <button data-act="novidades" class="card-app w-full p-4 mb-3 flex items-center justify-between text-left"><div><div class="text-white font-black italic uppercase text-sm">Novidades</div><div class="text-gray-500 text-[11px] mt-1">Veja as últimas atualizações do app</div></div><i data-lucide="chevron-right" class="w-5 h-5 text-amber-500"></i></button>
