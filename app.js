@@ -17,7 +17,7 @@ document.addEventListener('error', (e) => {
         from "https://www.gstatic.com/firebasejs/10.14.1/firebase-messaging.js";
 
     /* ================= utilidades ================= */
-    const VERSAO_APP = 'v69';
+    const VERSAO_APP = 'v70';
     const elVersao = document.getElementById('versao-login'); if (elVersao) elVersao.textContent = VERSAO_APP;
     const API_BASE = 'https://promotor-ajudante.vercel.app';
     const SETORES = ['Bebidas', 'Doces', 'Higiene', 'Laticínios', 'Leites', 'Limpeza', 'Massas congeladas', 'Molhos', 'Pães', 'Salgadinhos', 'Temperos'];
@@ -2786,11 +2786,11 @@ document.addEventListener('error', (e) => {
                     .sort((x, y) => (y.data + y.hora).localeCompare(x.data + x.hora));
                 const ult = validas[0];
                 const ultTxt = ult ? `Última visita: <b class="text-white">${dataBR(ult.data)} às ${ult.hora}</b>` : 'Nenhuma visita registrada';
-                const btnBase = 'inline-flex items-center min-h-[36px] px-2.5 rounded-md border text-[9px] font-bold uppercase whitespace-nowrap';
+                const btnBase = 'flex-1 inline-flex items-center justify-center text-center min-h-[36px] px-1 py-1 rounded-md border text-[9px] leading-[1.15] font-bold uppercase';
                 let acao = '';
                 if (i.semHoje) acao = `<span class="${btnBase} border-red-600/50 text-red-400">Sem visita hoje</span>`;
-                else if (i.visitouHoje) acao = `<div class="flex flex-row gap-1.5 flex-wrap"><span class="${btnBase} border-green-500/60 text-green-400">✓ Visitada hoje às ${i.visitouHoje.hora}</span><button data-act="desfazerVisitaHoje" data-id="${esc(l.id)}" class="${btnBase} border-red-600/50 text-red-400">Desfazer visita de hoje</button></div>`;
-                else if (i.atendeHoje) acao = `<div class="flex flex-row gap-1.5 flex-nowrap"><button data-act="visitaRegistrar" data-id="${esc(l.id)}" class="${btnBase} border-amber-500/60 text-amber-500">Registrar visita</button>${solicitacaoPendente(l.id) ? `<span class="${btnBase} border-amber-500/60 text-amber-500">Aguardando aprovação</span>` : `<button data-act="semVisitaEscolha" data-id="${esc(l.id)}" class="${btnBase} border-red-600/50 text-red-400">Sem visita</button>`}</div>`;
+                else if (i.visitouHoje) acao = `<span class="${btnBase} border-green-500/60 text-green-400">✓ Visitada hoje às ${i.visitouHoje.hora}</span><button data-act="desfazerVisitaHoje" data-id="${esc(l.id)}" class="${btnBase} border-red-600/50 text-red-400">Desfazer visita</button>`;
+                else if (i.atendeHoje) acao = `<button data-act="visitaRegistrar" data-id="${esc(l.id)}" class="${btnBase} border-amber-500/60 text-amber-500">Registrar visita</button>${solicitacaoPendente(l.id) ? `<span class="${btnBase} border-amber-500/60 text-amber-500">Aguardando aprovação</span>` : `<button data-act="semVisitaEscolha" data-id="${esc(l.id)}" class="${btnBase} border-red-600/50 text-red-400">Sem visita</button>`}`;
                 let aviso = '';
                 if (!i.dias.length) aviso = '<div class="text-[10px] text-gray-500 mt-2">Defina os dias de visita abaixo.</div>';
                 else if (!i.atendeHoje && i.proximo) {
@@ -2801,8 +2801,8 @@ document.addEventListener('error', (e) => {
                     ? `<div class="flex items-center gap-2 text-[10px] text-gray-400 mb-2"><span class="flex-1">${esc(l.endereco)}</span><button data-act="enderecoEditar" data-id="${esc(l.id)}" class="text-amber-500 p-1" aria-label="Editar endereço"><i data-lucide="pencil" class="w-3 h-3"></i></button></div>`
                     : '';
                 const btnAzul = btnBase + ' border-sky-500/60 text-sky-400';
-                const linha2 = `<div class="flex flex-row gap-1.5 flex-wrap"><button data-act="checklistAbrir" data-id="${esc(l.id)}" class="${btnAzul}">✓ Check list</button><button data-act="addMarca" data-id="${esc(l.id)}" class="${btnAzul}">+ Marca</button><button data-act="benAbrir" data-id="${esc(l.id)}" class="${btnAzul}">Benefícios</button></div>`;
-                return `<div class="card-app p-3 mb-2">${endTxt}<div class="text-[10px] text-gray-200 font-semibold">${ultTxt}</div><div class="text-[10px] text-gray-200 font-semibold mt-1">${proximaVisitaTxt(l)}</div>${validas.length > 1 ? `<div class="text-[10px] text-gray-400 mt-1">Visitas anteriores: ${validas.slice(1, 6).map(v => `${dataBR(v.data)} às ${v.hora}`).join(' · ')}</div>` : ''}${aviso}</div><div class="flex flex-col items-start gap-2 mb-3">${acao}${linha2}</div>`;
+                const linha2 = `<button data-act="checklistAbrir" data-id="${esc(l.id)}" class="${btnAzul}">✓ Check list</button><button data-act="addMarca" data-id="${esc(l.id)}" class="${btnAzul}">+ Marca</button><button data-act="benAbrir" data-id="${esc(l.id)}" class="${btnAzul}">Benefícios</button>`;
+                return `<div class="card-app p-3 mb-2">${endTxt}<div class="text-[10px] text-gray-200 font-semibold">${ultTxt}</div><div class="text-[10px] text-gray-200 font-semibold mt-1">${proximaVisitaTxt(l)}</div>${validas.length > 1 ? `<div class="text-[10px] text-gray-400 mt-1">Visitas anteriores: ${validas.slice(1, 6).map(v => `${dataBR(v.data)} às ${v.hora}`).join(' · ')}</div>` : ''}${aviso}</div><div class="flex flex-row gap-1.5 mb-3">${acao}${linha2}</div>`;
             })()}
             ${checklistAberto ? htmlChecklist(l) : ''}
 ${(!l.endereco || enderecoEditando === l.id) ? `
