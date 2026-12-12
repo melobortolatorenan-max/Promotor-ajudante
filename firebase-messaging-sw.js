@@ -10,7 +10,7 @@ try {
   firebase.messaging();   // com o app fechado, o Firebase exibe a notificação e abre o link ao tocar
 } catch (e) { /* aparelho sem suporte a notificações: o app continua funcionando normalmente */ }
 
-const CACHE = 'promotor-ajudante-v18';
+const CACHE = 'promotor-ajudante-v19';
 
 // Arquivos do próprio app (abrem na hora pela cópia guardada; a internet atualiza em segundo plano)
 const LOCAIS = ['./', 'index.html', 'styles.css', 'app.js', 'regras.mjs', 'vigia.js', 'firebase-config.js', 'manifest.json', 'logo.png', 'robo.png', 'robo-login.png', 'logo-modo-claro.png', 'logo-abertura.png', 'icon-192.png', 'icon-512.png'];
