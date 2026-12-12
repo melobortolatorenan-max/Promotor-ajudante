@@ -17,7 +17,7 @@ document.addEventListener('error', (e) => {
         from "https://www.gstatic.com/firebasejs/10.14.1/firebase-messaging.js";
 
     /* ================= utilidades ================= */
-    const VERSAO_APP = 'v70';
+    const VERSAO_APP = 'v71';
     const elVersao = document.getElementById('versao-login'); if (elVersao) elVersao.textContent = VERSAO_APP;
     const API_BASE = 'https://promotor-ajudante.vercel.app';
     const SETORES = ['Bebidas', 'Doces', 'Higiene', 'Laticínios', 'Leites', 'Limpeza', 'Massas congeladas', 'Molhos', 'Pães', 'Salgadinhos', 'Temperos'];
@@ -77,10 +77,8 @@ document.addEventListener('error', (e) => {
         const ag = new Date();
         const hora = `${String(ag.getHours()).padStart(2, '0')}:${String(ag.getMinutes()).padStart(2, '0')}`;
 
-        const pend = pendenteHoje(l);
-        const extra = pend.length ? { checklist: pend, checklistTotal: tarefasLoja(l).length } : {};
-        addDoc(collection(db, 'users', uid, 'visitas'), { lojaId, lojaNome: l.nome, data: hoje, hora, criadoEm: serverTimestamp(), ...extra })
-            .then((ref) => { if (pend.length) updateDoc(refLoja(l.id), { checklistPendente: null }).catch(erroDb); tarjaDesfazer(`Visita registrada em <b>${esc(l.nome)}</b> às ${hora}.`, () =>
+        addDoc(collection(db, 'users', uid, 'visitas'), { lojaId, lojaNome: l.nome, data: hoje, hora, criadoEm: serverTimestamp() })
+            .then((ref) => { tarjaDesfazer(`Visita registrada em <b>${esc(l.nome)}</b> às ${hora}.`, () =>
                 deleteDoc(doc(db, 'users', uid, 'visitas', ref.id)).then(() => { visitasMarcadasSessao.delete(chave); toast('Visita desfeita.'); }).catch(erroDb), 10000); })
             .catch(e => { visitasMarcadasSessao.delete(chave); erroDb(e); });
     }
@@ -1510,11 +1508,8 @@ document.addEventListener('error', (e) => {
         if (!infoDiaLoja(l).atendeHoje) return aviso('Hoje não é dia de atendimento desta loja.', { soConfirmar: true });
         const agora = new Date(), data = isoLocal(agora), hora = `${String(agora.getHours()).padStart(2, '0')}:${String(agora.getMinutes()).padStart(2, '0')}`;
         const gravar = () => {
-            const pend = pendenteHoje(l);
-            const extra = pend.length ? { checklist: pend, checklistTotal: tarefasLoja(l).length } : {};
-            return addDoc(collection(db, 'users', uid, 'visitas'), { lojaId, lojaNome: l.nome, data, hora, criadoEm: serverTimestamp(), ...extra })
+            return addDoc(collection(db, 'users', uid, 'visitas'), { lojaId, lojaNome: l.nome, data, hora, criadoEm: serverTimestamp() })
                 .then((ref) => {
-                    if (pend.length) updateDoc(refLoja(l.id), { checklistPendente: null }).catch(erroDb);
                     tarjaDesfazer(`Visita registrada em <b>${esc(l.nome)}</b> às ${hora}.`, () =>
                         deleteDoc(doc(db, 'users', uid, 'visitas', ref.id)).then(() => toast('Visita desfeita.')).catch(erroDb));
                 })
@@ -1561,47 +1556,6 @@ document.addEventListener('error', (e) => {
         let proximo = null;
         if (dias.length) for (let k = 1; k <= 7; k++) { const d = (diaSemana + k) % 7; if (dias.includes(d)) { proximo = { k, d }; break; } }
         return { visitouHoje, semHoje, atendeHoje, dias, proximo, nomes };
-    }
-    // ---- Checklist da visita (por loja) ----
-    // Tarefas ficam no doc da loja (checklist: [{id, texto}]); o marcado fica
-    // no doc da visita de hoje (checklist: [ids], checklistTotal: N). Se ainda
-    // não houver visita hoje, o marcado fica pendente no doc da loja
-    // (checklistPendente: {data, feitas: [ids]}) e é transferido para a visita
-    // quando ela é registrada (manual ou automática).
-    const CHECKLIST_PADRAO = ['Repor prateleira', 'Fotografar PDV', 'Conferir validade'];
-    function tarefasLoja(l) {
-        return (l.checklist && l.checklist.length ? l.checklist : CHECKLIST_PADRAO.map((t, i) => ({ id: 'padrao-' + (i + 1), texto: t })));
-    }
-    function visitaHojeLoja(lojaId) {
-        const hoje = isoLocal(new Date());
-        return visitas.filter(v => v.lojaId === lojaId && v.data === hoje && !v.semVisita && !v.extra).sort((x, y) => x.hora.localeCompare(y.hora))[0] || null;
-    }
-    function pendenteHoje(l) {
-        const hoje = isoLocal(new Date());
-        return (l.checklistPendente && l.checklistPendente.data === hoje) ? (l.checklistPendente.feitas || []) : [];
-    }
-    function marcadasHoje(l) {
-        const v = visitaHojeLoja(l.id);
-        if (v) return [...new Set([...(v.checklist || []), ...pendenteHoje(l)])];
-        return pendenteHoje(l);
-    }
-    function htmlChecklist(l) {
-        const tarefas = tarefasLoja(l);
-        const feitas = marcadasHoje(l);
-        const n = tarefas.filter(t => feitas.includes(t.id)).length;
-        const pct = tarefas.length ? Math.round(n / tarefas.length * 100) : 0;
-        return `<div class="card-app p-3 mb-3">
-            <div class="flex items-center justify-between"><div class="font-black uppercase italic text-[13px] text-white">Checklist da visita</div><div class="text-[10px] text-amber-500 font-black">${n} de ${tarefas.length} concluídas</div></div>
-            <div class="h-1.5 rounded-full bg-gray-800 mt-2 overflow-hidden"><div class="h-full bg-amber-500 rounded-full" style="width:${pct}%"></div></div>
-            <div class="mt-1">${tarefas.map(t => {
-                const ok = feitas.includes(t.id);
-                return `<button data-act="checklistToggle" data-id="${esc(l.id)}" data-tarefa="${esc(t.id)}" class="w-full flex items-center gap-3 py-2 text-left">
-                    <span class="w-5 h-5 rounded-md border ${ok ? 'bg-amber-500 border-amber-500' : 'border-gray-600'} flex items-center justify-center shrink-0"><span class="text-gray-950 text-xs font-black">${ok ? '✓' : ''}</span></span>
-                    <span class="text-[13px] ${ok ? 'text-gray-400' : 'text-gray-200'}">${esc(t.texto)}</span>
-                </button>`;
-            }).join('')}</div>
-            <button data-act="checklistAdd" data-id="${esc(l.id)}" class="text-amber-500 text-[11px] font-black uppercase mt-1">+ Adicionar tarefa</button>
-        </div>`;
     }
     // ---- Lembrete de loja sem visita ----
     // Regra: loja sem visita válida há mais de DIAS_SEM_VISITA dias aparece no
@@ -1946,7 +1900,6 @@ document.addEventListener('error', (e) => {
     const pendentes = { lojas: false, produtos: false, vencidos: false };   // alterações ainda não enviadas ao servidor
     let prontoProd = false;
     let view = { tab: 'h', lojaId: null, marcaId: null, prod: null, preLoja: null, preMarca: '', origem: null, origemMarca: null, busca: '' };
-    let checklistAberto = false;   // cartão do checklist na tela da loja: fechado por padrão
     let modoCriar = false;
     const ignorados = new Set(JSON.parse(sessionStorage.getItem('ign_venc') || '[]'));
 
@@ -2121,7 +2074,6 @@ document.addEventListener('error', (e) => {
 
     function ir(tab, extra = {}) {
         if (!['p', 'v'].includes(tab)) scanPendente = null;
-        checklistAberto = false;
         if (tab === 'c') setTimeout(carregarRecibos, 80);
         view = { tab, lojaId: null, marcaId: null, prod: null, preLoja: null, preMarca: '', origem: null, origemMarca: null, busca: '', ...extra };
         desenhar(true);
@@ -2801,10 +2753,9 @@ document.addEventListener('error', (e) => {
                     ? `<div class="flex items-center gap-2 text-[10px] text-gray-400 mb-2"><span class="flex-1">${esc(l.endereco)}</span><button data-act="enderecoEditar" data-id="${esc(l.id)}" class="text-amber-500 p-1" aria-label="Editar endereço"><i data-lucide="pencil" class="w-3 h-3"></i></button></div>`
                     : '';
                 const btnAzul = btnBase + ' border-sky-500/60 text-sky-400';
-                const linha2 = `<button data-act="checklistAbrir" data-id="${esc(l.id)}" class="${btnAzul}">✓ Check list</button><button data-act="addMarca" data-id="${esc(l.id)}" class="${btnAzul}">+ Marca</button><button data-act="benAbrir" data-id="${esc(l.id)}" class="${btnAzul}">Benefícios</button>`;
+                const linha2 = `<button data-act="addMarca" data-id="${esc(l.id)}" class="${btnAzul}">+ Marca</button><button data-act="benAbrir" data-id="${esc(l.id)}" class="${btnAzul}">Benefícios</button>`;
                 return `<div class="card-app p-3 mb-2">${endTxt}<div class="text-[10px] text-gray-200 font-semibold">${ultTxt}</div><div class="text-[10px] text-gray-200 font-semibold mt-1">${proximaVisitaTxt(l)}</div>${validas.length > 1 ? `<div class="text-[10px] text-gray-400 mt-1">Visitas anteriores: ${validas.slice(1, 6).map(v => `${dataBR(v.data)} às ${v.hora}`).join(' · ')}</div>` : ''}${aviso}</div><div class="flex flex-row gap-1.5 mb-3">${acao}${linha2}</div>`;
             })()}
-            ${checklistAberto ? htmlChecklist(l) : ''}
 ${(!l.endereco || enderecoEditando === l.id) ? `
             <div class="card-app p-3 mb-3"><label class="text-[9px] text-gray-500 font-black uppercase">Endereço da loja (para a rota)</label>
                 <input id="l-endereco" autocomplete="off" class="input-custom w-full mt-1" value="${esc(l.endereco || '')}" placeholder="Digite o nome da loja ou o endereço">
@@ -3875,31 +3826,6 @@ ${(!l.endereco || enderecoEditando === l.id) ? `
         pdvTrocarLoja: () => pdvListaLojas(null),
         visitaRegistrar: (d) => { if (navigator.vibrate) navigator.vibrate(30); visitaRegistrar(d.id); },
         desfazerVisitaHoje: (d) => desfazerVisitaHoje(d.id),
-        checklistAbrir: (d) => { checklistAberto = !checklistAberto; desenhar(false); },
-        checklistToggle: (d) => {
-            const l = lojas.find(x => x.id === d.id);
-            if (!l || !uid) return;
-            const tarefas = tarefasLoja(l);
-            if (!tarefas.some(t => t.id === d.tarefa)) return;
-            const hoje = isoLocal(new Date());
-            const atuais = marcadasHoje(l);
-            const novas = atuais.includes(d.tarefa) ? atuais.filter(t => t !== d.tarefa) : [...atuais, d.tarefa];
-            const v = visitaHojeLoja(l.id);
-            if (v) {
-                updateDoc(doc(db, 'users', uid, 'visitas', v.id), { checklist: novas, checklistTotal: tarefas.length }).catch(erroDb);
-                if (l.checklistPendente && l.checklistPendente.data === hoje) updateDoc(refLoja(l.id), { checklistPendente: null }).catch(erroDb);
-            } else {
-                updateDoc(refLoja(l.id), { checklistPendente: { data: hoje, feitas: novas } }).catch(erroDb);
-            }
-        },
-        checklistAdd: (d) => {
-            const l = lojas.find(x => x.id === d.id);
-            if (!l) return;
-            aviso('NOVA TAREFA DO CHECKLIST:', { input: '', ok: t => {
-                if (!t) return;
-                updateDoc(refLoja(l.id), { checklist: [...tarefasLoja(l), { id: 't' + Date.now(), texto: t.slice(0, 60) }] }).catch(erroDb);
-            } });
-        },
         notasAbrir: () => notasAbrir(), notasFechar: () => notasFechar(), notasSalvar: () => notasSalvar(),
         semVisitaAbrir: (d) => semVisitaAbrir(d.id), semVisitaSalvar: () => semVisitaSalvar(), svFechar: () => svFechar(),
         superioresAbrir: () => superioresAbrir(),
