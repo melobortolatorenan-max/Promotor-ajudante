@@ -17,7 +17,7 @@ document.addEventListener('error', (e) => {
         from "https://www.gstatic.com/firebasejs/10.14.1/firebase-messaging.js";
 
     /* ================= utilidades ================= */
-    const VERSAO_APP = 'v64';
+    const VERSAO_APP = 'v65';
     const elVersao = document.getElementById('versao-login'); if (elVersao) elVersao.textContent = VERSAO_APP;
     const API_BASE = 'https://promotor-ajudante.vercel.app';
     const SETORES = ['Bebidas', 'Doces', 'Higiene', 'Laticínios', 'Leites', 'Limpeza', 'Massas congeladas', 'Molhos', 'Pães', 'Salgadinhos', 'Temperos'];
@@ -2800,7 +2800,8 @@ document.addEventListener('error', (e) => {
                 const endTxt = l.endereco
                     ? `<div class="flex items-center gap-2 text-[10px] text-gray-400 mb-2"><span class="flex-1">${esc(l.endereco)}</span><button data-act="enderecoEditar" data-id="${esc(l.id)}" class="text-amber-500 p-1" aria-label="Editar endereço"><i data-lucide="pencil" class="w-3 h-3"></i></button></div>`
                     : '';
-                return `<div class="card-app p-3 mb-2">${endTxt}<div class="text-[10px] text-gray-200 font-semibold">${ultTxt}</div><div class="text-[10px] text-gray-200 font-semibold mt-1">${proximaVisitaTxt(l)}</div>${validas.length > 1 ? `<div class="text-[10px] text-gray-400 mt-1">Visitas anteriores: ${validas.slice(1, 6).map(v => `${dataBR(v.data)} às ${v.hora}`).join(' · ')}</div>` : ''}${aviso}</div><div class="flex flex-wrap justify-start gap-2 mb-3">${acao}</div>`;
+                const benBtn = `<button data-act="benAbrir" data-id="${esc(l.id)}" class="px-2 py-1 rounded-md border border-sky-500/60 text-sky-400 text-[9px] font-bold uppercase whitespace-nowrap">Benefícios</button>`;
+                return `<div class="card-app p-3 mb-2">${endTxt}<div class="text-[10px] text-gray-200 font-semibold">${ultTxt}</div><div class="text-[10px] text-gray-200 font-semibold mt-1">${proximaVisitaTxt(l)}</div>${validas.length > 1 ? `<div class="text-[10px] text-gray-400 mt-1">Visitas anteriores: ${validas.slice(1, 6).map(v => `${dataBR(v.data)} às ${v.hora}`).join(' · ')}</div>` : ''}${aviso}</div><div class="flex flex-wrap justify-start gap-2 mb-3">${acao}${benBtn}</div>`;
             })()}
             ${checklistAberto ? htmlChecklist(l) : ''}
 ${(!l.endereco || enderecoEditando === l.id) ? `
@@ -3384,7 +3385,14 @@ ${(!l.endereco || enderecoEditando === l.id) ? `
                     <div><div class="text-white font-black italic uppercase text-sm">CAP</div><div class="text-gray-500 text-[11px]">Central de Atendimento ao Promotor</div></div>
                 </div>
                 <i data-lucide="chevron-right" class="w-5 h-5 text-amber-500"></i>
-            </button>`;
+            </button>
+            ${benEhAdmin() ? `<button data-act="benAdminAbrir" class="card-app w-full p-4 mb-3 flex items-center justify-between text-left">
+                <div class="flex items-center gap-3">
+                    <span class="text-sky-400"><i data-lucide="shield-check" class="w-7 h-7"></i></span>
+                    <div><div class="text-white font-black italic uppercase text-sm">Benefícios — avaliação</div><div class="text-gray-500 text-[11px]">${benAdminPendentes ? benAdminPendentes + ' ' + plural(benAdminPendentes, 'sugestão aguardando', 'sugestões aguardando') + ' avaliação' : 'Nenhuma sugestão aguardando avaliação'}</div></div>
+                </div>
+                <i data-lucide="chevron-right" class="w-5 h-5 text-amber-500"></i>
+            </button>` : ''}`;
     }
 
     function htmlContaCompleta() {
@@ -3493,8 +3501,25 @@ ${(!l.endereco || enderecoEditando === l.id) ? `
         tab: (d) => ir(d.id),
         verLoja: (d) => ir('l', { lojaId: d.id }),
         voltarLojas: () => ir('l'),
-        addLoja: () => aviso('NOME DA NOVA LOJA:', { input: '', ok: n => {
-            if (n) addDoc(colLojas(), { nome: n.slice(0, 80), ordem: Date.now(), criadoEm: serverTimestamp() }).catch(erroDb);
+        addLoja: () => aviso('NOME DA NOVA LOJA:', { input: '', ok: async n => {
+            if (!n) return;
+            const nome = n.slice(0, 80);
+            const criar = (beneficioChave) => addDoc(colLojas(), { nome, ordem: Date.now(), criadoEm: serverTimestamp(), ...(beneficioChave ? { beneficioChave } : {}) })
+                .then(() => { if (beneficioChave) toast('Loja cadastrada e benefícios vinculados.'); }).catch(erroDb);
+            // Se ja existe loja igual/parecida com beneficios aprovados, vincula (confirmando quando e so parecida).
+            // Qualquer falha aqui (ex.: regras ainda nao publicadas) nao trava o cadastro.
+            let candidatas = [];
+            try { candidatas = await benBuscarLojasParecidas(nome); } catch (e) { candidatas = []; }
+            const comBeneficios = candidatas.filter(c => c.temAprovados);
+            const igual = comBeneficios.find(c => c.nomeNorm === benNorm(nome));
+            if (igual) return criar(igual.chave);
+            const parecida = comBeneficios[0];
+            if (parecida) {
+                return aviso(`Encontramos benefícios aprovados de uma loja parecida: <b>${esc(parecida.nome)}</b>.<br><br>É a mesma loja? Se for, os benefícios dela aparecem nesta loja também.`, {
+                    titulo: 'BENEFÍCIOS DA LOJA', okTexto: 'É a mesma loja', ok: () => criar(parecida.chave), cancel: () => criar(null),
+                });
+            }
+            criar(null);
         }}),
         renomearLoja: (d) => {
             const l = lojas.find(x => x.id === d.id); if (!l) return;
@@ -3517,7 +3542,7 @@ ${(!l.endereco || enderecoEditando === l.id) ? `
         filtroMarca: (d) => { filtroMarcaHome = d.marca || ''; desenhar(); },
         vozRota: () => vozRota(), exportarPdf: () => exportarPdf(), pdvLojaConfirmar: () => pdvLojaConfirmar(), pdvLojaCancelar: () => pdvLojaCancelar(), verSenha: () => { const i = document.getElementById('a-senha'); if (i) i.type = i.type === 'password' ? 'text' : 'password'; }, contaSub: (d) => { contaSub = d.sub || null; if (contaSub) sessionStorage.setItem('conta_sub', contaSub); else sessionStorage.removeItem('conta_sub'); desenhar(); },
         ajudaPagina: (d) => aviso(AJUDA_CONTA[d.p] || AJUDA_CONTA.menu, { titulo: 'Como funciona' }),
-        novidades: () => aviso('<b>Novidades</b><br>• Aprovação da agência para sem visita, adiar e dias de visita.<br>• Relatório semanal e informativos para baixar.<br>• Configurações em grupos, com Bloco de notas e Códigos.<br>• Foto PDV: a visita só é registrada depois da foto.<br>• Caixas de aviso no estilo do app.', { titulo: 'Novidades' }), compactoAlternar: () => compactoAlternar(), semVisitaEscolha: (d) => semVisitaEscolha(d.id), semVisitaEscolhaFechar: () => semVisitaEscolhaFechar(), adiarAbrir: (d) => { semVisitaEscolhaFechar(); adiarAbrir(d.id); }, adiarEscolher: (d) => adiarEscolher(d.dia), adiarFechar: () => adiarFechar(), relatorioEnviarAgora: () => relatorioEnviarAgora(),
+        novidades: () => aviso('<b>Novidades</b><br>• Benefícios da loja: veja os benefícios aprovados de cada loja e sugira novos (passam por avaliação de autenticidade).<br>• Aprovação da agência para sem visita, adiar e dias de visita.<br>• Relatório semanal e informativos para baixar.<br>• Configurações em grupos, com Bloco de notas e Códigos.<br>• Foto PDV: a visita só é registrada depois da foto.<br>• Caixas de aviso no estilo do app.', { titulo: 'Novidades' }), compactoAlternar: () => compactoAlternar(), semVisitaEscolha: (d) => semVisitaEscolha(d.id), semVisitaEscolhaFechar: () => semVisitaEscolhaFechar(), adiarAbrir: (d) => { semVisitaEscolhaFechar(); adiarAbrir(d.id); }, adiarEscolher: (d) => adiarEscolher(d.dia), adiarFechar: () => adiarFechar(), relatorioEnviarAgora: () => relatorioEnviarAgora(),
         cadTipo: (d) => { const s = capturarFormCadastro(); scanPendente = s; marcaPendente = s.marcaNome || null; ir(d.tipo, { preLoja: s.lojaId || '' }); setTimeout(aplicarScanPendente, 0); },
         abrirRelVenc: () => ir('r'),
         voltarVenc: () => (view.venc || view.de === 'r') ? ir('r') : ir('h'),
@@ -3759,6 +3784,10 @@ ${(!l.endereco || enderecoEditando === l.id) ? `
             $('#modal-subtext').innerHTML = htmlCalendario();
         },
         abrirCap: () => ir('cap'),
+        benAbrir: (d) => benAbrir(d.id), benFechar: () => benFechar(), benNovo: () => benNovo(), benVoltarLista: () => benVoltarLista(),
+        benCategoria: (d) => benEscolherCategoria(Number(d.idx)), benIcone: (d) => benEscolherIcone(d.icone), benEnviar: () => benEnviar(),
+        benVincular: (d) => benVincular(d.chave, d.nome), benAdminAbrir: () => benAdminAbrir(), benAdminFechar: () => benAdminFechar(),
+        benDecidir: (d) => benDecidir(d.tipo, d.id, d.decisao), benTarjaFechar: () => benTarjaFechar(),
         capTipo: (d) => { cap.tipo = d.t; $('#cap-tipos').innerHTML = htmlCapTipos(); (window.lucide && lucide.createIcons()); },
         capEnviar: async () => {
             if (cap.enviando) return;
@@ -4122,6 +4151,484 @@ ${(!l.endereco || enderecoEditando === l.id) ? `
         const ag = new Date(), quando = dataHoje() + ' ' + String(ag.getHours()).padStart(2, '0') + ':' + String(ag.getMinutes()).padStart(2, '0');
         const corpo = `Tipo: ${tipo}\nNome: ${nome}\nTelefone: ${tel}\nNome da conta: ${(userInfo && userInfo.displayName) || '-'}\nE-mail da conta: ${(userInfo && userInfo.email) || '-'}\nID do usuário: ${uid || '-'}\nApp: Promotor Ajudante ${VERSAO_APP}\nEnviado em: ${quando}\n\nMensagem:\n${msg}`;
         return { tipo, nome, tel, msg, assunto: `CAP - ${tipo} - ${nome}`, corpo };
+    }
+
+    /* ================= Benefícios da loja (v65) =================
+       Qualquer promotor sugere um benefício da loja, mas ele NÃO entra direto:
+       fica "pendente", um e-mail avisa o SAC e só depois da avaliação de
+       autenticidade (área do administrador, prazo de 7 dias úteis) o benefício
+       aprovado passa a valer fixo na loja e aparece para todos. O autor recebe
+       o resultado numa tarja superior (verde aprovado / vermelha recusado).
+       Base compartilhada no Firestore:
+         beneficiosLojas/{chaveDaLoja}  registro da loja (nome normalizado + tokens)
+         beneficiosItens/{id}           sugestões (status pendente|aprovado|recusado)
+         beneficiosCategorias/{id}      categorias sugeridas (mesmo fluxo)
+         notificacoesBeneficios/{id}    tarja do autor (vista: false -> true) */
+    const BEN_ADMIN_UID = 'VKlbHWWs2OWg2BuDpOc4R8ArKdA3';   // só esta conta avalia as sugestões
+    const BEN_CATEGORIAS_FIXAS = [
+        { nome: 'Alimentação', icone: 'utensils' },
+        { nome: 'Descanso', icone: 'sofa' },
+        { nome: 'Estacionamento', icone: 'square-parking' },
+        { nome: 'Vestiário', icone: 'shirt' },
+    ];
+    // ícones universais (Lucide, mesmo padrão do app) para categoria nova; padrão: star
+    const BEN_ICONES = ['star', 'utensils', 'coffee', 'sofa', 'square-parking', 'car', 'shirt', 'shower-head', 'wifi', 'gift', 'badge-percent', 'clock', 'map-pin', 'heart', 'zap', 'shield-check'];
+    let benCategoriasAprovadas = [];   // categorias novas já aprovadas (valem para todos)
+    let benAdminPendentes = 0;         // contador para o card do administrador
+    let benEstado = null;              // tela de benefícios aberta
+    let benAdminEstado = null;         // tela de avaliação aberta
+    let benTarjas = [], benTarjaAtual = null;
+    let benUnsubs = [];
+
+    const benEhAdmin = () => !!uid && uid === BEN_ADMIN_UID;
+    const benIconeOk = (ic) => BEN_ICONES.includes(ic) ? ic : 'star';
+    // nome sem acento/caixa/pontuação, espaços simples
+    function benNorm(s) {
+        return String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+            .toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim().replace(/\s+/g, ' ');
+    }
+    // bairro/cidade extraídos do endereço quando houver ("Rua X, 123 - Centro, Florianópolis - SC, 88010-000" -> "centro florianopolis")
+    function benLocalDoEndereco(endereco) {
+        const partes = String(endereco || '').split(',').map(x => x.trim()).filter(Boolean);
+        if (!partes.length) return '';
+        let cand = partes.length > 1 ? partes.slice(1) : partes;
+        cand = cand.filter(x => !/^\d{5}-?\d{3}$/.test(x) && !/^\d+$/.test(x));
+        return benNorm(cand.join(' ')).replace(/\b\d+\b/g, ' ').replace(/\s[a-z]{2}$/, '').trim().replace(/\s+/g, ' ');
+    }
+    // chave compartilhada da loja: nome normalizado + bairro/cidade quando houver
+    function benChaveLoja(nome, endereco) {
+        const n = benNorm(nome).replace(/\s+/g, '-');
+        const local = benLocalDoEndereco(endereco).replace(/\s+/g, '-');
+        return ((local ? n + '--' + local : n) || 'loja').slice(0, 180);
+    }
+    const benTokens = (nome) => [...new Set(benNorm(nome).split(' ').filter(t => t.length >= 2))].slice(0, 12);
+    // nomes parecidos: iguais sem acento, um contido no outro, muitos tokens em comum ou pouca distância de edição
+    function benParecida(a, b) {
+        const na = benNorm(a), nb = benNorm(b);
+        if (!na || !nb) return false;
+        if (na === nb) return true;
+        const ta = new Set(na.split(' ')), tb = new Set(nb.split(' '));
+        const comuns = [...ta].filter(t => tb.has(t)).length;
+        if (comuns >= Math.min(ta.size, tb.size)) return true;   // um nome contido no outro (só gera confirmação, nunca vínculo automático)
+        if (comuns / Math.max(ta.size, tb.size) >= 0.6) return true;
+        return distancia(na, nb) <= Math.max(2, Math.floor(Math.max(na.length, nb.length) * 0.2));
+    }
+    // lojas já registradas na base de benefícios com nome igual/parecido (para vincular no cadastro)
+    async function benBuscarLojasParecidas(nome) {
+        const tokens = benTokens(nome);
+        if (!tokens.length || !db) return [];
+        const busca = getDocs(query(collection(db, 'beneficiosLojas'), where('tokens', 'array-contains', tokens[0])));
+        const limite = new Promise(res => setTimeout(() => res(null), 4000));   // nunca trava o cadastro da loja
+        const snap = await Promise.race([busca, limite]);
+        if (!snap) return [];
+        return snap.docs.map(d => ({ chave: d.id, ...d.data() })).filter(c => benParecida(c.nome, nome));
+    }
+    function benCategorias() {
+        const lista = [...BEN_CATEGORIAS_FIXAS];
+        benCategoriasAprovadas.forEach(c => {
+            if (c && c.nome && !lista.some(x => benNorm(x.nome) === benNorm(c.nome))) lista.push({ nome: c.nome, icone: benIconeOk(c.icone) });
+        });
+        return lista;
+    }
+    const benData = (ts) => {
+        try {
+            const d = ts && ts.toDate ? ts.toDate() : null;
+            return d ? d.toLocaleDateString('pt-BR') + ' às ' + String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0') : '';
+        } catch (e) { return ''; }
+    };
+    const benIconeHtml = (icone, tamanho) => `<span style="display:inline-flex;align-items:center;justify-content:center;width:${tamanho}px;height:${tamanho}px;border-radius:9999px;background:#f59e0b;color:#111827;flex-shrink:0"><i data-lucide="${benIconeOk(icone)}" style="width:${Math.round(tamanho * 0.55)}px;height:${Math.round(tamanho * 0.55)}px"></i></span>`;
+
+    // e-mail para o SAC pelo mesmo Web3Forms do CAP/avaliação
+    async function benEmailSAC(assunto, corpo) {
+        const chave = window.CAP_WEB3FORMS_KEY || CAP_WEB3FORMS_KEY;
+        const nome = (userInfo && userInfo.displayName) || '-';
+        const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), 20000);
+        try {
+            const r = await fetch('https://api.web3forms.com/submit', {
+                method: 'POST', signal: ctl.signal, headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+                body: JSON.stringify({ access_key: chave, subject: assunto, from_name: 'Promotor Ajudante - ' + nome, name: nome, email: (userInfo && userInfo.email) || undefined, message: corpo }),
+            });
+            const j = await r.json().catch(() => ({}));
+            if (!r.ok || !j.success) throw new Error(j.message || 'falha no envio');
+        } finally { clearTimeout(t); }
+    }
+
+    /* ---- listeners: categorias aprovadas, tarja do autor e contador do administrador ---- */
+    function benIniciarListeners() {
+        benPararListeners();
+        if (!db || !uid) return;
+        benUnsubs.push(onSnapshot(query(collection(db, 'beneficiosCategorias'), where('status', '==', 'aprovado')), (snap) => {
+            benCategoriasAprovadas = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+            if (benEstado) benRender();
+        }, (e) => console.warn('beneficiosCategorias:', e)));
+        benUnsubs.push(onSnapshot(query(collection(db, 'notificacoesBeneficios'), where('uid', '==', uid), where('vista', '==', false)), (snap) => {
+            benTarjas = snap.docs.map(d => ({ id: d.id, ...d.data() }))
+                .sort((a, b) => ((a.criadoEm && a.criadoEm.toMillis) ? a.criadoEm.toMillis() : 0) - ((b.criadoEm && b.criadoEm.toMillis) ? b.criadoEm.toMillis() : 0));
+            benMostrarTarja();
+        }, (e) => console.warn('notificacoesBeneficios:', e)));
+        if (benEhAdmin()) {
+            let itens = 0, cats = 0;
+            const atualizarContador = () => { benAdminPendentes = itens + cats; if (appAberto && view.tab === 'c') desenhar(false); };
+            benUnsubs.push(onSnapshot(query(collection(db, 'beneficiosItens'), where('status', '==', 'pendente')), (snap) => { itens = snap.size; atualizarContador(); }, (e) => console.warn('beneficiosItens pendentes:', e)));
+            benUnsubs.push(onSnapshot(query(collection(db, 'beneficiosCategorias'), where('status', '==', 'pendente')), (snap) => { cats = snap.size; atualizarContador(); }, (e) => console.warn('beneficiosCategorias pendentes:', e)));
+        }
+    }
+    function benPararListeners() {
+        benUnsubs.forEach(u => { try { u(); } catch (e) {} });
+        benUnsubs = []; benTarjas = []; benTarjaAtual = null; benAdminPendentes = 0;
+        const t = document.getElementById('ben-tarja'); if (t) t.remove();
+        benFechar(); benAdminFechar();
+    }
+
+    /* ---- tarja superior com o resultado da avaliação ---- */
+    function benMostrarTarja() {
+        if (benTarjaAtual || !benTarjas.length || !uid) return;
+        const n = benTarjas[0];
+        benTarjaAtual = n;
+        const aprovado = n.status === 'aprovado';
+        const div = document.createElement('div');
+        div.id = 'ben-tarja';
+        div.setAttribute('data-act', 'benTarjaFechar');
+        div.setAttribute('role', 'button');
+        div.style.cssText = `position:fixed;top:0;left:0;right:0;z-index:98;background:${aprovado ? '#16a34a' : '#dc2626'};color:#ffffff;padding:calc(12px + env(safe-area-inset-top)) 16px 12px;box-shadow:0 4px 18px rgba(0,0,0,.45);cursor:pointer`;
+        div.innerHTML = `<div style="display:flex;align-items:flex-start;gap:10px;max-width:28rem;margin:0 auto">
+            <i data-lucide="${aprovado ? 'party-popper' : 'circle-x'}" style="width:20px;height:20px;flex-shrink:0;margin-top:1px"></i>
+            <div style="flex:1;font-size:13px;font-weight:700;line-height:1.35">${esc(n.mensagem || (aprovado ? 'Parabéns, sua sugestão de benefício foi aceita' : 'Após conferência, o benefício sugerido não é verídico.'))}</div>
+            <span style="font-size:18px;font-weight:900;line-height:1;flex-shrink:0" aria-label="Fechar">×</span>
+        </div>`;
+        document.body.appendChild(div);
+        (window.lucide && lucide.createIcons());
+    }
+    async function benTarjaFechar() {
+        const n = benTarjaAtual;
+        benTarjaAtual = null;
+        const t = document.getElementById('ben-tarja'); if (t) t.remove();
+        benTarjas = benTarjas.filter(x => !n || x.id !== n.id);
+        if (n) { try { await updateDoc(doc(db, 'notificacoesBeneficios', n.id), { vista: true, vistaEm: serverTimestamp() }); } catch (e) { console.warn('tarja:', e); } }
+        benMostrarTarja();
+    }
+
+    /* ---- tela de benefícios da loja ---- */
+    async function benAbrir(lojaId) {
+        const l = lojas.find(x => x.id === lojaId); if (!l) return;
+        benEstado = {
+            lojaId, chave: l.beneficioChave || benChaveLoja(l.nome, l.endereco), vinculada: !!l.beneficioChave,
+            itens: [], minhasPendentes: [], parecida: null, carregando: true, erro: '',
+            modo: 'lista', categoriaIdx: 0, iconeNovo: 'star', form: { descricao: '', valor: '', horario: '', categoriaNova: '' }, enviando: false,
+        };
+        benRender();
+        await benCarregar();
+    }
+    async function benCarregar() {
+        const st = benEstado; if (!st) return;
+        const l = lojas.find(x => x.id === st.lojaId);
+        try {
+            const [snapAprovados, snapMinhas] = await Promise.all([
+                getDocs(query(collection(db, 'beneficiosItens'), where('chaveLoja', '==', st.chave), where('status', '==', 'aprovado'))),
+                getDocs(query(collection(db, 'beneficiosItens'), where('autorUid', '==', uid), where('chaveLoja', '==', st.chave), where('status', '==', 'pendente'))),
+            ]);
+            st.itens = snapAprovados.docs.map(d => ({ id: d.id, ...d.data() }))
+                .sort((a, b) => String(a.categoria || '').localeCompare(String(b.categoria || '')));
+            st.minhasPendentes = snapMinhas.docs.map(d => ({ id: d.id, ...d.data() }));
+            st.erro = '';
+            // sem vínculo e sem benefícios nesta chave: procura loja parecida já com benefícios aprovados
+            if (!st.vinculada && !st.itens.length && l) {
+                const candidatas = await benBuscarLojasParecidas(l.nome).catch(() => []);
+                st.parecida = candidatas.find(c => c.temAprovados && c.chave !== st.chave) || null;
+            } else st.parecida = null;
+        } catch (e) {
+            console.warn('beneficios:', e);
+            st.erro = 'Não foi possível carregar os benefícios agora. Verifique a internet e tente de novo.';
+        }
+        st.carregando = false;
+        if (benEstado === st) benRender();
+    }
+    function benFechar() { benEstado = null; const ov = document.getElementById('ben-ov'); if (ov) ov.remove(); }
+    function benNovo() { if (!benEstado) return; benEstado.modo = 'novo'; benRender(); }
+    function benVoltarLista() { if (!benEstado) return; benCapturarForm(); benEstado.modo = 'lista'; benRender(); }
+    function benCapturarForm() {
+        const st = benEstado; if (!st) return;
+        const g = (id) => { const el = document.getElementById(id); return el ? el.value : null; };
+        const d = g('ben-descricao'); if (d !== null) st.form.descricao = d;
+        const v = g('ben-valor'); if (v !== null) st.form.valor = v;
+        const h = g('ben-horario'); if (h !== null) st.form.horario = h;
+        const c = g('ben-categoria-nova'); if (c !== null) st.form.categoriaNova = c;
+    }
+    function benEscolherCategoria(idx) { if (!benEstado) return; benCapturarForm(); benEstado.categoriaIdx = idx; benRender(); }
+    function benEscolherIcone(icone) { if (!benEstado) return; benCapturarForm(); benEstado.iconeNovo = benIconeOk(icone); benRender(); }
+    async function benVincular(chave, nome) {
+        const st = benEstado; if (!st || !chave) return;
+        try {
+            await updateDoc(refLoja(st.lojaId), { beneficioChave: chave });
+            st.chave = chave; st.vinculada = true; st.parecida = null; st.carregando = true;
+            benRender();
+            await benCarregar();
+            toast('Benefícios de ' + esc(nome || 'loja parecida') + ' vinculados a esta loja.');
+        } catch (e) { erroDb(e); }
+    }
+    function benCardItem(it) {
+        const destaque = [it.valor, it.horario].filter(Boolean).join(' · ');
+        return `<div class="card-app p-3 mb-2">
+            <div class="flex items-center gap-3">
+                ${benIconeHtml(it.categoriaIcone, 44)}
+                <div class="flex-1" style="min-width:0">
+                    <div class="text-[9px] text-gray-500 font-black uppercase">${esc(it.categoria || 'Benefício')}</div>
+                    ${destaque ? `<div class="font-black italic text-white text-[14px]">${esc(destaque)}</div>` : ''}
+                </div>
+            </div>
+            <p class="text-[12px] text-gray-300 leading-snug mt-2">${esc(it.descricao || '')}</p>
+            ${it.decididoEm ? `<div class="text-[10px] text-gray-500 mt-2">Benefício confirmado em ${benData(it.decididoEm).split(' às ')[0]}</div>` : ''}
+        </div>`;
+    }
+    function benHtmlLista(st, l) {
+        let corpo = '';
+        if (st.carregando) corpo = '<p class="text-gray-400 text-[12px] py-5 text-center">Carregando benefícios…</p>';
+        else if (st.erro) corpo = `<div class="card-app p-4 mb-3"><p class="text-[12px] text-red-400 font-bold">${esc(st.erro)}</p></div>`;
+        else {
+            if (st.parecida) corpo += `<div class="card-app p-4 mb-3" style="border-color:rgba(56,189,248,.55)">
+                <p class="text-[12px] text-gray-300 leading-snug">Encontramos benefícios aprovados de uma loja parecida: <b class="text-white">${esc(st.parecida.nome)}</b>. É a mesma loja?</p>
+                <button data-act="benVincular" data-chave="${esc(st.parecida.chave)}" data-nome="${esc(st.parecida.nome)}" class="w-full py-3 mt-3 rounded-xl border border-sky-500/60 text-sky-400 text-[10px] font-black uppercase">É a mesma loja — vincular benefícios</button>
+            </div>`;
+            corpo += st.itens.length ? st.itens.map(benCardItem).join('')
+                : '<div class="card-app p-4 mb-3"><p class="text-[12px] text-gray-300 leading-snug">Nenhum benefício aprovado nesta loja ainda. Conhece algum benefício para promotores aqui? Sugira abaixo.</p></div>';
+            if (st.minhasPendentes.length) corpo += `<div class="card-app p-3 mb-3"><p class="text-[11px] text-amber-500 font-bold leading-snug">Você tem ${st.minhasPendentes.length} ${plural(st.minhasPendentes.length, 'sugestão', 'sugestões')} em avaliação nesta loja. O prazo de avaliação é de até 7 dias úteis e você recebe o resultado aqui no app.</p></div>`;
+        }
+        return `${corpo}
+            <button data-act="benNovo" class="btn-amarelo mt-2">+ Sugerir benefício</button>
+            <p class="text-[11px] text-gray-500 leading-snug mt-3">Toda sugestão passa por avaliação de autenticidade antes de aparecer para todos. Prazo de avaliação: até 7 dias úteis.</p>`;
+    }
+    function benHtmlNovo(st, l) {
+        const cats = benCategorias();
+        const sugerindo = st.categoriaIdx === -1;
+        const chip = (idx, nome, icone) => {
+            const on = st.categoriaIdx === idx;
+            return `<button type="button" data-act="benCategoria" data-idx="${idx}" aria-pressed="${on}" class="px-3 py-2 rounded-full border text-[11px] font-black flex items-center gap-1.5 ${on ? 'bg-amber-500 border-amber-500 text-gray-950' : 'bg-gray-900/60 border-gray-700 text-gray-300'}"><i data-lucide="${icone}" class="w-4 h-4"></i>${esc(nome)}</button>`;
+        };
+        const rot = 'block text-[9px] text-gray-500 font-black uppercase mt-4 mb-1';
+        return `
+            <label class="${rot}" style="margin-top:0">Categoria</label>
+            <div class="flex flex-wrap gap-2">${cats.map((c, i) => chip(i, c.nome, benIconeOk(c.icone))).join('')}${chip(-1, 'Sugerir categoria', 'lightbulb')}</div>
+            ${sugerindo ? `
+            <label class="${rot}" for="ben-categoria-nova">Nome da categoria nova</label>
+            <input id="ben-categoria-nova" class="input-custom" maxlength="60" autocomplete="off" placeholder="Ex.: Café" value="${esc(st.form.categoriaNova)}">
+            <label class="${rot}">Ícone da categoria</label>
+            <div class="flex flex-wrap gap-2">${BEN_ICONES.map(ic => `<button type="button" data-act="benIcone" data-icone="${ic}" aria-pressed="${st.iconeNovo === ic}" aria-label="Ícone ${ic}" style="width:40px;height:40px" class="rounded-xl border flex items-center justify-center ${st.iconeNovo === ic ? 'bg-amber-500 border-amber-500 text-gray-950' : 'bg-gray-900/60 border-gray-700 text-gray-300'}"><i data-lucide="${ic}" class="w-5 h-5"></i></button>`).join('')}</div>
+            <p class="text-[11px] text-gray-500 leading-snug mt-2">A categoria nova também passa por avaliação. Se aprovada, vira categoria válida para todos, com este ícone.</p>` : ''}
+            <label class="${rot}" for="ben-descricao">Como funciona?</label>
+            <textarea id="ben-descricao" class="input-custom" rows="4" maxlength="500" placeholder="Ex.: Refeitório da loja. Compra o ticket no caixa e retira o cartão com o segurança da entrada." style="resize:none">${esc(st.form.descricao)}</textarea>
+            <div class="flex gap-2">
+                <div class="flex-1"><label class="${rot}" for="ben-valor">Valor (opcional)</label>
+                <input id="ben-valor" class="input-custom" maxlength="40" autocomplete="off" placeholder="R$ 15,00" value="${esc(st.form.valor)}"></div>
+                <div class="flex-1"><label class="${rot}" for="ben-horario">Horário (opcional)</label>
+                <input id="ben-horario" class="input-custom" maxlength="40" autocomplete="off" placeholder="11:30 às 13:00" value="${esc(st.form.horario)}"></div>
+            </div>
+            <p class="text-[11px] text-gray-500 leading-snug mt-4">Ao enviar, a sugestão passa por avaliação de autenticidade (prazo de até 7 dias úteis). Só depois de aprovada ela fica fixa nesta loja e aparece para todos os promotores que cadastrarem a mesma loja. Você recebe o resultado aqui no app.</p>
+            <button data-act="benEnviar" ${st.enviando ? 'disabled' : ''} class="btn-amarelo mt-3">${st.enviando ? 'Enviando…' : 'Enviar sugestão'}</button>
+            <button data-act="benVoltarLista" class="w-full py-3 mt-1 text-[10px] font-black uppercase text-gray-500">Voltar</button>`;
+    }
+    function benRender() {
+        const st = benEstado; if (!st) return;
+        const l = lojas.find(x => x.id === st.lojaId); if (!l) { benFechar(); return; }
+        let ov = document.getElementById('ben-ov');
+        if (!ov) {
+            ov = document.createElement('div');
+            ov.id = 'ben-ov';
+            ov.className = 'fixed inset-0 z-[95] bg-black overflow-y-auto p-4';
+            document.body.appendChild(ov);
+        }
+        const novo = st.modo === 'novo';
+        ov.innerHTML = `<div class="w-full max-w-md mx-auto pb-10">
+            <button class="flex items-center gap-2 mb-1 text-left" data-act="${novo ? 'benVoltarLista' : 'benFechar'}">
+                <i data-lucide="chevron-left" class="w-6 h-6 text-amber-500"></i>
+                <h2 class="font-black uppercase text-amber-500 italic text-lg">${novo ? 'Novo benefício' : 'Benefícios'}</h2>
+            </button>
+            <p class="text-gray-400 text-[12px] mb-4 ml-1">${esc(l.nome)}${l.endereco ? ' · ' + esc(l.endereco) : ''}</p>
+            ${novo ? benHtmlNovo(st, l) : benHtmlLista(st, l)}
+        </div>`;
+        (window.lucide && lucide.createIcons());
+    }
+    async function benEnviar() {
+        const st = benEstado; if (!st || st.enviando) return;
+        const l = lojas.find(x => x.id === st.lojaId); if (!l || !uid) return;
+        benCapturarForm();
+        const cats = benCategorias();
+        const sugerindo = st.categoriaIdx === -1;
+        const descricao = st.form.descricao.trim();
+        const valor = st.form.valor.trim().slice(0, 40);
+        const horario = st.form.horario.trim().slice(0, 40);
+        let categoria = '', categoriaIcone = 'star';
+        if (sugerindo) {
+            categoria = st.form.categoriaNova.trim().slice(0, 60);
+            categoriaIcone = benIconeOk(st.iconeNovo);
+            if (categoria.length < 3) return aviso('Informe o nome da categoria nova (pelo menos 3 letras).', { soConfirmar: true });
+            if (cats.some(c => benNorm(c.nome) === benNorm(categoria))) return aviso('Essa categoria já existe. Escolha ela na lista acima.', { soConfirmar: true });
+        } else {
+            const c = cats[st.categoriaIdx] || cats[0];
+            categoria = c.nome; categoriaIcone = benIconeOk(c.icone);
+        }
+        if (descricao.length < 10) return aviso('Conte como o benefício funciona (pelo menos 10 letras), para a avaliação conseguir conferir.', { soConfirmar: true });
+        if (!navigator.onLine) return aviso('Sem internet. Conecte-se e toque em enviar novamente.', { soConfirmar: true });
+        st.enviando = true; benRender();
+        const autorNome = ((userInfo && userInfo.displayName) || '').slice(0, 120);
+        const autorEmail = ((userInfo && userInfo.email) || '').slice(0, 160);
+        try {
+            // registro da loja na base compartilhada (sem mexer no selo de aprovados)
+            await setDoc(doc(db, 'beneficiosLojas', st.chave), {
+                chave: st.chave, nome: l.nome.slice(0, 120), nomeNorm: benNorm(l.nome), tokens: benTokens(l.nome),
+                endereco: (l.endereco || '').slice(0, 200), local: benLocalDoEndereco(l.endereco), atualizadoEm: serverTimestamp(),
+            }, { merge: true });
+            if (sugerindo) {
+                await addDoc(collection(db, 'beneficiosCategorias'), {
+                    nome: categoria, nomeNorm: benNorm(categoria), icone: categoriaIcone,
+                    autorUid: uid, autorNome, autorEmail, status: 'pendente',
+                    criadoEm: serverTimestamp(), decididoEm: null, decididoPor: null,
+                });
+            }
+            await addDoc(collection(db, 'beneficiosItens'), {
+                chaveLoja: st.chave, lojaNome: l.nome.slice(0, 120), endereco: (l.endereco || '').slice(0, 200),
+                categoria, categoriaIcone, categoriaPendente: sugerindo,
+                descricao: descricao.slice(0, 500), valor, horario,
+                autorUid: uid, autorNome, autorEmail, status: 'pendente',
+                criadoEm: serverTimestamp(), decididoEm: null, decididoPor: null,
+            });
+        } catch (e) {
+            console.warn('benEnviar:', e);
+            st.enviando = false; benRender();
+            return aviso('Não foi possível enviar a sugestão agora. Verifique a internet e tente de novo.', { soConfirmar: true });
+        }
+        // aviso ao SAC (a sugestão já está salva; se o e-mail falhar, ela continua na área de avaliação)
+        try {
+            await benEmailSAC(`Benefício sugerido - ${l.nome} - ${categoria}`,
+                `SUGESTÃO DE BENEFÍCIO AGUARDANDO AVALIAÇÃO DE AUTENTICIDADE\n` +
+                `Loja: ${l.nome}\nEndereço: ${l.endereco || '-'}\nChave da loja: ${st.chave}\n` +
+                `Categoria: ${categoria}${sugerindo ? ' (categoria nova sugerida, também aguardando avaliação)' : ''}\n` +
+                `Como funciona: ${descricao}\nValor: ${valor || '-'}\nHorário: ${horario || '-'}\n\n` +
+                `Autor: ${autorNome || '-'}\nE-mail: ${autorEmail || '-'}\nID do usuário: ${uid}\nApp: Promotor Ajudante ${VERSAO_APP}\n\n` +
+                `Avaliar no app em Configurações → Benefícios — avaliação (área do administrador). Prazo de avaliação: 7 dias úteis.`);
+        } catch (e) { console.warn('benEnviar e-mail SAC:', e); }
+        st.enviando = false;
+        st.form = { descricao: '', valor: '', horario: '', categoriaNova: '' };
+        st.categoriaIdx = 0; st.modo = 'lista'; st.carregando = true;
+        benRender();
+        await benCarregar();
+        aviso('Sugestão enviada para avaliação de autenticidade.<br><br>O prazo de avaliação é de <b>até 7 dias úteis</b>. Se aprovada, o benefício passa a valer nesta loja e aparece para todos. Você recebe o resultado aqui no app, numa tarja no topo da tela.', { titulo: 'SUGESTÃO ENVIADA', soConfirmar: true });
+    }
+
+    /* ---- área do administrador: avaliar sugestões pendentes ---- */
+    async function benAdminAbrir() {
+        if (!benEhAdmin()) return;
+        benAdminEstado = { itens: [], categorias: [], carregando: true, erro: '' };
+        benAdminRender();
+        await benAdminCarregar();
+    }
+    async function benAdminCarregar() {
+        const st = benAdminEstado; if (!st) return;
+        try {
+            const [snapItens, snapCats] = await Promise.all([
+                getDocs(query(collection(db, 'beneficiosItens'), where('status', '==', 'pendente'))),
+                getDocs(query(collection(db, 'beneficiosCategorias'), where('status', '==', 'pendente'))),
+            ]);
+            const porData = (a, b) => ((a.criadoEm && a.criadoEm.toMillis) ? a.criadoEm.toMillis() : 0) - ((b.criadoEm && b.criadoEm.toMillis) ? b.criadoEm.toMillis() : 0);
+            st.itens = snapItens.docs.map(d => ({ id: d.id, ...d.data() })).sort(porData);
+            st.categorias = snapCats.docs.map(d => ({ id: d.id, ...d.data() })).sort(porData);
+            st.erro = '';
+        } catch (e) {
+            console.warn('benAdmin:', e);
+            st.erro = 'Não foi possível carregar as sugestões. Verifique a internet (e se as regras do Firestore já foram publicadas).';
+        }
+        st.carregando = false;
+        if (benAdminEstado === st) benAdminRender();
+    }
+    function benAdminFechar() { benAdminEstado = null; const ov = document.getElementById('ben-admin-ov'); if (ov) ov.remove(); }
+    function benAdminBotoes(tipo, id) {
+        return `<div class="flex gap-2 mt-3">
+            <button data-act="benDecidir" data-tipo="${tipo}" data-id="${esc(id)}" data-decisao="aprovado" class="flex-1 py-3 rounded-xl text-[10px] font-black uppercase" style="background:#16a34a;color:#ffffff">Aprovar</button>
+            <button data-act="benDecidir" data-tipo="${tipo}" data-id="${esc(id)}" data-decisao="recusado" class="flex-1 py-3 rounded-xl border border-red-600/60 text-red-400 text-[10px] font-black uppercase">Recusar</button>
+        </div>`;
+    }
+    function benAdminRender() {
+        const st = benAdminEstado; if (!st) return;
+        let ov = document.getElementById('ben-admin-ov');
+        if (!ov) {
+            ov = document.createElement('div');
+            ov.id = 'ben-admin-ov';
+            ov.className = 'fixed inset-0 z-[95] bg-black overflow-y-auto p-4';
+            document.body.appendChild(ov);
+        }
+        let corpo = '';
+        if (st.carregando) corpo = '<p class="text-gray-400 text-[12px] py-5 text-center">Carregando sugestões…</p>';
+        else if (st.erro) corpo = `<div class="card-app p-4"><p class="text-[12px] text-red-400 font-bold">${esc(st.erro)}</p></div>`;
+        else {
+            if (!st.itens.length && !st.categorias.length) corpo = '<div class="card-app p-4"><p class="text-[12px] text-gray-300">Nenhuma sugestão aguardando avaliação. 🎉</p></div>';
+            if (st.categorias.length) corpo += `<div class="text-[9px] text-gray-500 font-black uppercase mt-2 mb-2">Categorias sugeridas (${st.categorias.length})</div>` + st.categorias.map(c => `
+                <div class="card-app p-3 mb-2">
+                    <div class="flex items-center gap-3">${benIconeHtml(c.icone, 44)}
+                        <div class="flex-1" style="min-width:0"><div class="font-black italic text-white text-[14px]">${esc(c.nome)}</div>
+                        <div class="text-[10px] text-gray-500">Sugerida por ${esc(c.autorNome || c.autorEmail || c.autorUid || '-')} · ${benData(c.criadoEm)}</div></div>
+                    </div>
+                    ${benAdminBotoes('categoria', c.id)}
+                </div>`).join('');
+            if (st.itens.length) corpo += `<div class="text-[9px] text-gray-500 font-black uppercase mt-4 mb-2">Benefícios sugeridos (${st.itens.length})</div>` + st.itens.map(it => `
+                <div class="card-app p-3 mb-2">
+                    <div class="flex items-center gap-3">${benIconeHtml(it.categoriaIcone, 44)}
+                        <div class="flex-1" style="min-width:0">
+                            <div class="text-[9px] text-gray-500 font-black uppercase">${esc(it.categoria || '')}${it.categoriaPendente ? ' · categoria nova (avalie a categoria também)' : ''}</div>
+                            <div class="font-black italic text-white text-[14px]">${esc(it.lojaNome || '')}</div>
+                        </div>
+                    </div>
+                    ${it.endereco ? `<div class="text-[10px] text-gray-500 mt-1">${esc(it.endereco)}</div>` : ''}
+                    <p class="text-[12px] text-gray-300 leading-snug mt-2">${esc(it.descricao || '')}</p>
+                    ${[it.valor, it.horario].filter(Boolean).length ? `<div class="text-[11px] text-white font-bold mt-1">${esc([it.valor, it.horario].filter(Boolean).join(' · '))}</div>` : ''}
+                    <div class="text-[10px] text-gray-500 mt-2">Sugerido por ${esc(it.autorNome || '-')} (${esc(it.autorEmail || it.autorUid || '-')}) · ${benData(it.criadoEm)}</div>
+                    ${benAdminBotoes('beneficio', it.id)}
+                </div>`).join('');
+        }
+        ov.innerHTML = `<div class="w-full max-w-md mx-auto pb-10">
+            <button class="flex items-center gap-2 mb-1 text-left" data-act="benAdminFechar">
+                <i data-lucide="chevron-left" class="w-6 h-6 text-amber-500"></i>
+                <h2 class="font-black uppercase text-amber-500 italic text-lg">Benefícios — avaliação</h2>
+            </button>
+            <p class="text-gray-400 text-[12px] mb-4 ml-1">Confira a autenticidade antes de aprovar. Aprovado passa a valer na loja para todos; o autor recebe o resultado numa tarja no app. Prazo: 7 dias úteis.</p>
+            ${corpo}
+        </div>`;
+        (window.lucide && lucide.createIcons());
+    }
+    function benDecidir(tipo, id, decisao) {
+        const st = benAdminEstado; if (!st || !benEhAdmin()) return;
+        const item = tipo === 'categoria' ? st.categorias.find(x => x.id === id) : st.itens.find(x => x.id === id);
+        if (!item) return;
+        const aprovado = decisao === 'aprovado';
+        const rotulo = tipo === 'categoria' ? `a categoria <b>${esc(item.nome)}</b>` : `o benefício de <b>${esc(item.categoria || '')}</b> em <b>${esc(item.lojaNome || '')}</b>`;
+        aviso(`${aprovado ? 'APROVAR' : 'RECUSAR'} ${rotulo}?<br><br>${aprovado
+            ? (tipo === 'categoria' ? 'Ela vira categoria válida para todos os promotores.' : 'Ele passa a valer fixo nesta loja e aparece para todos.')
+            : 'Não aparece para ninguém.'} O autor recebe o resultado numa tarja no app.`, {
+            titulo: 'AVALIAÇÃO DE BENEFÍCIO', okTexto: aprovado ? 'Aprovar' : 'Recusar',
+            ok: async () => {
+                try {
+                    const colecao = tipo === 'categoria' ? 'beneficiosCategorias' : 'beneficiosItens';
+                    await updateDoc(doc(db, colecao, id), { status: decisao, decididoEm: serverTimestamp(), decididoPor: uid });
+                    if (tipo === 'beneficio' && aprovado) {
+                        await setDoc(doc(db, 'beneficiosLojas', item.chaveLoja), { temAprovados: true, atualizadoEm: serverTimestamp() }, { merge: true });
+                    }
+                    const mensagem = tipo === 'categoria'
+                        ? (aprovado ? `Parabéns, sua sugestão de categoria foi aceita: ${item.nome} agora é uma categoria válida para todos.`
+                                    : `Após conferência, a categoria sugerida (${item.nome}) não foi aprovada.`)
+                        : (aprovado ? `Parabéns, sua sugestão de benefício foi aceita: ${item.categoria} em ${item.lojaNome} agora aparece para todos.`
+                                    : `Após conferência, o benefício sugerido (${item.categoria} em ${item.lojaNome}) não é verídico e não foi publicado.`);
+                    await addDoc(collection(db, 'notificacoesBeneficios'), {
+                        uid: item.autorUid, tipo, status: decisao, mensagem,
+                        lojaNome: item.lojaNome || '', categoria: item.nome || item.categoria || '',
+                        vista: false, criadoEm: serverTimestamp(),
+                    });
+                    toast(aprovado ? 'Aprovado. O autor foi avisado no app.' : 'Recusado. O autor foi avisado no app.');
+                    st.carregando = true; benAdminRender();
+                    await benAdminCarregar();
+                } catch (e) {
+                    console.warn('benDecidir:', e);
+                    aviso('Não foi possível registrar a decisão agora. Verifique a internet e tente de novo.', { soConfirmar: true });
+                }
+            },
+        });
     }
 
     /* ================= relatórios impressos (PDF) ================= */
@@ -4507,6 +5014,7 @@ ${(!l.endereco || enderecoEditando === l.id) ? `
             }));
         }
         carregarConviteLink();
+        benIniciarListeners();
         unsubs.push(onSnapshot(collection(db, 'users', uid, 'superiores'), (snap) => {
             superiores = snap.docs.map(d => ({ id: d.id, ...d.data() }));
             if (!$('#superiores').classList.contains('hidden')) superioresRender();
@@ -4523,6 +5031,7 @@ ${(!l.endereco || enderecoEditando === l.id) ? `
         if (contaAntiga) aplicarAcesso();   // conta antiga: abre na hora; as novas esperam o perfil carregar
     }
     function aoSair() {
+        benPararListeners();
         unsubs.forEach(u => u()); unsubs = [];
         uid = null; userInfo = null; contaAntiga = false; perfilAcesso = {}; appAberto = false; diasSalvos = false; termosGravado = false; diasAviso = [2, 3, 5]; lojas = []; produtos = []; vencidos = []; pendentes.lojas = pendentes.produtos = pendentes.vencidos = false; vencErro = ''; filtroVenc = ''; prontoProd = false;
         $('#a-senha').value = '';
