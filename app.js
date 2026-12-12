@@ -17,7 +17,7 @@ document.addEventListener('error', (e) => {
         from "https://www.gstatic.com/firebasejs/10.14.1/firebase-messaging.js";
 
     /* ================= utilidades ================= */
-    const VERSAO_APP = 'v72';
+    const VERSAO_APP = 'v73';
     const elVersao = document.getElementById('versao-login'); if (elVersao) elVersao.textContent = VERSAO_APP;
     const API_BASE = 'https://promotor-ajudante.vercel.app';
     const SETORES = ['Bebidas', 'Doces', 'Higiene', 'Laticínios', 'Leites', 'Limpeza', 'Massas congeladas', 'Molhos', 'Pães', 'Salgadinhos', 'Temperos'];
@@ -2738,7 +2738,7 @@ document.addEventListener('error', (e) => {
                     .sort((x, y) => (y.data + y.hora).localeCompare(x.data + x.hora));
                 const ult = validas[0];
                 const ultTxt = ult ? `Última visita: <b class="text-white">${dataBR(ult.data)} às ${ult.hora}</b>` : 'Nenhuma visita registrada';
-                const btnBase = 'flex-1 inline-flex items-center justify-center text-center min-h-[36px] px-1 py-1 rounded-md border text-[9px] leading-[1.15] font-bold uppercase';
+                const btnBase = 'inline-flex items-center justify-center text-center whitespace-nowrap px-2.5 py-1.5 rounded-md border text-[9px] leading-[1.15] font-bold uppercase';
                 let acao = '';
                 if (i.semHoje) acao = `<span class="${btnBase} border-red-600/50 text-red-400">Sem visita hoje</span>`;
                 else if (i.visitouHoje) acao = `<span class="${btnBase} border-green-500/60 text-green-400">✓ Visitada hoje às ${i.visitouHoje.hora}</span><button data-act="desfazerVisitaHoje" data-id="${esc(l.id)}" class="${btnBase} border-red-600/50 text-red-400">Desfazer visita</button>`;
@@ -2753,8 +2753,9 @@ document.addEventListener('error', (e) => {
                     ? `<div class="flex items-center gap-2 text-[10px] text-gray-400 mb-2"><span class="flex-1">${esc(l.endereco)}</span><button data-act="enderecoEditar" data-id="${esc(l.id)}" class="text-amber-500 p-1" aria-label="Editar endereço"><i data-lucide="pencil" class="w-3 h-3"></i></button></div>`
                     : '';
                 const btnAzul = btnBase + ' border-sky-500/60 text-sky-400';
-                const linha2 = `<button data-act="addMarca" data-id="${esc(l.id)}" class="${btnAzul}">+ Marca</button><button data-act="benAbrir" data-id="${esc(l.id)}" class="${btnAzul}">Benefícios</button>`;
-                return `<div class="card-app p-3 mb-2">${endTxt}<div class="text-[10px] text-gray-200 font-semibold">${ultTxt}</div><div class="text-[10px] text-gray-200 font-semibold mt-1">${proximaVisitaTxt(l)}</div>${validas.length > 1 ? `<div class="text-[10px] text-gray-400 mt-1">Visitas anteriores: ${validas.slice(1, 6).map(v => `${dataBR(v.data)} às ${v.hora}`).join(' · ')}</div>` : ''}${aviso}</div><div class="flex flex-row gap-1.5 mb-3">${acao}${linha2}</div>`;
+                const btnAmarelo = btnBase + ' border-amber-500/60 text-amber-500';
+                const linha2 = `<button data-act="addMarca" data-id="${esc(l.id)}" class="${btnAmarelo}">+ Marca</button><button data-act="benAbrir" data-id="${esc(l.id)}" class="${btnAzul}">Benefícios</button>`;
+                return `<div class="card-app p-3 mb-2">${endTxt}<div class="text-[10px] text-gray-200 font-semibold">${ultTxt}</div><div class="text-[10px] text-gray-200 font-semibold mt-1">${proximaVisitaTxt(l)}</div>${validas.length > 1 ? `<div class="text-[10px] text-gray-400 mt-1">Visitas anteriores: ${validas.slice(1, 6).map(v => `${dataBR(v.data)} às ${v.hora}`).join(' · ')}</div>` : ''}${aviso}</div><div class="flex flex-row flex-wrap gap-1.5 mb-3">${acao}${linha2}</div>`;
             })()}
 ${(!l.endereco || enderecoEditando === l.id) ? `
             <div class="card-app p-3 mb-3"><label class="text-[9px] text-gray-500 font-black uppercase">Endereço da loja (para a rota)</label>
