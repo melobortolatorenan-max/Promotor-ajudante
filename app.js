@@ -11,13 +11,13 @@ document.addEventListener('error', (e) => {
     import { initializeAppCheck, ReCaptchaEnterpriseProvider } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-app-check.js";
     import { getAuth, onAuthStateChanged, createUserWithEmailAndPassword, signInWithEmailAndPassword, signOut, sendPasswordResetEmail, updateProfile, GoogleAuthProvider, signInWithPopup, deleteUser, isSignInWithEmailLink, signInWithEmailLink, updatePassword }
         from "https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js";
-    import { initializeFirestore, persistentLocalCache, persistentMultipleTabManager, collection, doc, setDoc, addDoc, updateDoc, deleteDoc, onSnapshot, query, orderBy, where, writeBatch, serverTimestamp, getDoc, getDocs, runTransaction, waitForPendingWrites }
+    import { initializeFirestore, persistentLocalCache, persistentMultipleTabManager, collection, doc, setDoc, addDoc, updateDoc, deleteDoc, onSnapshot, query, orderBy, where, writeBatch, serverTimestamp, getDoc, getDocs, runTransaction, waitForPendingWrites, arrayUnion, increment }
         from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
     import { getMessaging, getToken, deleteToken, onMessage, isSupported }
         from "https://www.gstatic.com/firebasejs/10.14.1/firebase-messaging.js";
 
     /* ================= utilidades ================= */
-    const VERSAO_APP = 'v65';
+    const VERSAO_APP = 'v66';
     const elVersao = document.getElementById('versao-login'); if (elVersao) elVersao.textContent = VERSAO_APP;
     const API_BASE = 'https://promotor-ajudante.vercel.app';
     const SETORES = ['Bebidas', 'Doces', 'Higiene', 'Laticínios', 'Leites', 'Limpeza', 'Massas congeladas', 'Molhos', 'Pães', 'Salgadinhos', 'Temperos'];
@@ -2094,6 +2094,8 @@ document.addEventListener('error', (e) => {
         const temInput = o.input !== undefined && o.input !== null;
         $('#modal-input-area').style.display = temInput ? 'block' : 'none';
         if (temInput) inp.value = o.input;
+        const sug = $('#modal-sugestoes'); if (sug) sug.innerHTML = '';
+        inp.oninput = (temInput && o.onInput) ? () => o.onInput(inp.value, sug) : null;
         $('#btn-cancelar').style.display = o.soConfirmar ? 'none' : 'block';
         $('#modal-confirm').textContent = o.okTexto || 'Confirmar';
         modal.style.display = 'flex';
@@ -3501,26 +3503,64 @@ ${(!l.endereco || enderecoEditando === l.id) ? `
         tab: (d) => ir(d.id),
         verLoja: (d) => ir('l', { lojaId: d.id }),
         voltarLojas: () => ir('l'),
-        addLoja: () => aviso('NOME DA NOVA LOJA:', { input: '', ok: async n => {
-            if (!n) return;
-            const nome = n.slice(0, 80);
-            const criar = (beneficioChave) => addDoc(colLojas(), { nome, ordem: Date.now(), criadoEm: serverTimestamp(), ...(beneficioChave ? { beneficioChave } : {}) })
-                .then(() => { if (beneficioChave) toast('Loja cadastrada e benefícios vinculados.'); }).catch(erroDb);
-            // Se ja existe loja igual/parecida com beneficios aprovados, vincula (confirmando quando e so parecida).
-            // Qualquer falha aqui (ex.: regras ainda nao publicadas) nao trava o cadastro.
-            let candidatas = [];
-            try { candidatas = await benBuscarLojasParecidas(nome); } catch (e) { candidatas = []; }
-            const comBeneficios = candidatas.filter(c => c.temAprovados);
-            const igual = comBeneficios.find(c => c.nomeNorm === benNorm(nome));
-            if (igual) return criar(igual.chave);
-            const parecida = comBeneficios[0];
-            if (parecida) {
-                return aviso(`Encontramos benefícios aprovados de uma loja parecida: <b>${esc(parecida.nome)}</b>.<br><br>É a mesma loja? Se for, os benefícios dela aparecem nesta loja também.`, {
-                    titulo: 'BENEFÍCIOS DA LOJA', okTexto: 'É a mesma loja', ok: () => criar(parecida.chave), cancel: () => criar(null),
+        addLoja: () => {
+            // Autocomplete: enquanto digita, sugere lojas da base compartilhada que ja tem
+            // beneficios aprovados. Tocar numa sugestao vincula a loja nova aquela chave,
+            // mantendo o nome que o usuario escreveu. Falha/offline nao trava o cadastro.
+            let selecionada = null, timerSugBen = null, seqSugBen = 0;
+            const desenharSugestoes = (box, lista) => {
+                if (!box) return;
+                box.innerHTML = lista.map((c, i) => {
+                    const sel = selecionada && selecionada.chave === c.chave;
+                    const local = c.local ? c.local.replace(/\b\w/g, ch => ch.toUpperCase()) : '';
+                    const qtd = c.qtdAprovados ? `${c.qtdAprovados} ${plural(c.qtdAprovados, 'benefício', 'benefícios')}` : 'benefícios aprovados';
+                    return `<button type="button" data-ben-sug="${i}" class="w-full text-left p-3 rounded-xl border ${sel ? 'border-amber-500 bg-amber-500/10' : 'border-gray-800 bg-[#111827]'}">
+                        <span class="block text-xs font-bold text-gray-100">${esc(c.nome)}${local ? ` <span class="text-gray-500 font-medium">· ${esc(local)}</span>` : ''}</span>
+                        <span class="block text-[10px] ${sel ? 'text-amber-500' : 'text-sky-400'} font-bold mt-0.5">${sel ? '✓ Benefícios serão vinculados a esta loja' : qtd + ' — toque para vincular'}</span>
+                    </button>`;
+                }).join('');
+                box.querySelectorAll('[data-ben-sug]').forEach(b => b.onclick = () => {
+                    const c = lista[Number(b.dataset.benSug)];
+                    selecionada = (selecionada && selecionada.chave === c.chave) ? null : c;
+                    desenharSugestoes(box, lista);
                 });
-            }
-            criar(null);
-        }}),
+            };
+            aviso('NOME DA NOVA LOJA:', { input: '',
+                onInput: (valor, box) => {
+                    selecionada = null;
+                    clearTimeout(timerSugBen);
+                    const seq = ++seqSugBen;
+                    if (benNorm(valor).length < 3) { if (box) box.innerHTML = ''; return; }
+                    timerSugBen = setTimeout(async () => {
+                        const lista = await benSugerirLojas(valor).catch(() => []);
+                        if (seq === seqSugBen) desenharSugestoes(box, lista);
+                    }, 350);
+                },
+                ok: async n => {
+                    if (!n) return;
+                    const nome = n.slice(0, 80);
+                    const criar = (beneficioChave) => addDoc(colLojas(), { nome, ordem: Date.now(), criadoEm: serverTimestamp(), ...(beneficioChave ? { beneficioChave } : {}) })
+                        .then(() => { if (beneficioChave) toast('Loja cadastrada e benefícios vinculados.'); }).catch(erroDb);
+                    // Escolheu pelo autocomplete: vincula e aprende a forma escrita como apelido.
+                    if (selecionada) { benAprenderApelido(selecionada, nome); return criar(selecionada.chave); }
+                    // Sem escolha: igualdade forte (nome canonico ou apelido conhecido) vincula sozinho;
+                    // parecida so vincula com confirmacao. Falha aqui nao trava o cadastro.
+                    let candidatas = [];
+                    try { candidatas = await benBuscarLojasParecidas(nome); } catch (e) { candidatas = []; }
+                    const comBeneficios = candidatas.filter(c => c.temAprovados);
+                    const igual = comBeneficios.find(c => benIgualdadeForte(c, nome));
+                    if (igual) return criar(igual.chave);
+                    const parecida = comBeneficios[0];
+                    if (parecida) {
+                        return aviso(`Encontramos benefícios aprovados de uma loja parecida: <b>${esc(parecida.nome)}</b>.<br><br>É a mesma loja? Se for, os benefícios dela aparecem nesta loja também.`, {
+                            titulo: 'BENEFÍCIOS DA LOJA', okTexto: 'É a mesma loja',
+                            ok: () => { benAprenderApelido(parecida, nome); criar(parecida.chave); },
+                            cancel: () => criar(null),
+                        });
+                    }
+                    criar(null);
+                }});
+        },
         renomearLoja: (d) => {
             const l = lojas.find(x => x.id === d.id); if (!l) return;
             aviso('EDITAR NOME DA LOJA:', { input: l.nome, ok: n => { if (n) updateDoc(refLoja(l.id), { nome: n.slice(0, 80) }).catch(erroDb); } });
@@ -3542,7 +3582,7 @@ ${(!l.endereco || enderecoEditando === l.id) ? `
         filtroMarca: (d) => { filtroMarcaHome = d.marca || ''; desenhar(); },
         vozRota: () => vozRota(), exportarPdf: () => exportarPdf(), pdvLojaConfirmar: () => pdvLojaConfirmar(), pdvLojaCancelar: () => pdvLojaCancelar(), verSenha: () => { const i = document.getElementById('a-senha'); if (i) i.type = i.type === 'password' ? 'text' : 'password'; }, contaSub: (d) => { contaSub = d.sub || null; if (contaSub) sessionStorage.setItem('conta_sub', contaSub); else sessionStorage.removeItem('conta_sub'); desenhar(); },
         ajudaPagina: (d) => aviso(AJUDA_CONTA[d.p] || AJUDA_CONTA.menu, { titulo: 'Como funciona' }),
-        novidades: () => aviso('<b>Novidades</b><br>• Benefícios da loja: veja os benefícios aprovados de cada loja e sugira novos (passam por avaliação de autenticidade).<br>• Aprovação da agência para sem visita, adiar e dias de visita.<br>• Relatório semanal e informativos para baixar.<br>• Configurações em grupos, com Bloco de notas e Códigos.<br>• Foto PDV: a visita só é registrada depois da foto.<br>• Caixas de aviso no estilo do app.', { titulo: 'Novidades' }), compactoAlternar: () => compactoAlternar(), semVisitaEscolha: (d) => semVisitaEscolha(d.id), semVisitaEscolhaFechar: () => semVisitaEscolhaFechar(), adiarAbrir: (d) => { semVisitaEscolhaFechar(); adiarAbrir(d.id); }, adiarEscolher: (d) => adiarEscolher(d.dia), adiarFechar: () => adiarFechar(), relatorioEnviarAgora: () => relatorioEnviarAgora(),
+        novidades: () => aviso('<b>Novidades</b><br>• Benefícios da loja: veja os benefícios aprovados de cada loja e sugira novos (passam por avaliação de autenticidade).<br>• Vínculo inteligente de benefícios: ao cadastrar a loja, o app sugere lojas que já têm benefícios, aprende os jeitos de escrever o nome e reconhece pelo endereço.<br>• Aprovação da agência para sem visita, adiar e dias de visita.<br>• Relatório semanal e informativos para baixar.<br>• Configurações em grupos, com Bloco de notas e Códigos.<br>• Foto PDV: a visita só é registrada depois da foto.<br>• Caixas de aviso no estilo do app.', { titulo: 'Novidades' }), compactoAlternar: () => compactoAlternar(), semVisitaEscolha: (d) => semVisitaEscolha(d.id), semVisitaEscolhaFechar: () => semVisitaEscolhaFechar(), adiarAbrir: (d) => { semVisitaEscolhaFechar(); adiarAbrir(d.id); }, adiarEscolher: (d) => adiarEscolher(d.dia), adiarFechar: () => adiarFechar(), relatorioEnviarAgora: () => relatorioEnviarAgora(),
         cadTipo: (d) => { const s = capturarFormCadastro(); scanPendente = s; marcaPendente = s.marcaNome || null; ir(d.tipo, { preLoja: s.lojaId || '' }); setTimeout(aplicarScanPendente, 0); },
         abrirRelVenc: () => ir('r'),
         voltarVenc: () => (view.venc || view.de === 'r') ? ir('r') : ir('h'),
@@ -3880,7 +3920,21 @@ ${(!l.endereco || enderecoEditando === l.id) ? `
             // só mexe nas coordenadas quando o endereço veio da lista do Google; senão mantém o ponto salvo
             const dadosEnd = c ? { endereco: v, enderecoLat: c.lat, enderecoLng: c.lng } : { endereco: v };
             updateDoc(doc(colLojas(), d.id), dadosEnd)
-                .then(() => { enderecoEscolhido = null; enderecoEditando = null; toast('Endereço salvo.'); }).catch(erroDb);
+                .then(async () => {
+                    enderecoEscolhido = null; enderecoEditando = null; toast('Endereço salvo.');
+                    // endereço como prova: se outra loja da base (com benefícios) tem endereço
+                    // muito parecido, pergunta se é a mesma — nunca vincula sozinho.
+                    try {
+                        const l = lojas.find(x => x.id === d.id);
+                        if (!l || l.beneficioChave || !v) return;
+                        const cand = await benCandidataPorEndereco(l.nome, v);
+                        if (!cand) return;
+                        aviso(`Encontramos benefícios aprovados de <b>${esc(cand.nome)}</b>, com endereço muito parecido com o que você salvou.<br><br>É a mesma loja? Se for, os benefícios dela aparecem nesta loja também.`, {
+                            titulo: 'BENEFÍCIOS DA LOJA', okTexto: 'É a mesma loja',
+                            ok: () => { benAprenderApelido(cand, l.nome); updateDoc(refLoja(l.id), { beneficioChave: cand.chave }).then(() => toast('Benefícios vinculados.')).catch(erroDb); },
+                        });
+                    } catch (e) { console.warn('vinculo por endereco:', e); }
+                }).catch(erroDb);
         },
         enderecoEscolher: (d) => escolherSugestao(Number(d.i)),
         enderecoEditar: (d) => { enderecoEditando = d.id; desenhar(false); },
@@ -4153,7 +4207,7 @@ ${(!l.endereco || enderecoEditando === l.id) ? `
         return { tipo, nome, tel, msg, assunto: `CAP - ${tipo} - ${nome}`, corpo };
     }
 
-    /* ================= Benefícios da loja (v65) =================
+    /* ================= Benefícios da loja (v65 + vínculo inteligente v66) =================
        Qualquer promotor sugere um benefício da loja, mas ele NÃO entra direto:
        fica "pendente", um e-mail avisa o SAC e só depois da avaliação de
        autenticidade (área do administrador, prazo de 7 dias úteis) o benefício
@@ -4202,26 +4256,141 @@ ${(!l.endereco || enderecoEditando === l.id) ? `
         return ((local ? n + '--' + local : n) || 'loja').slice(0, 180);
     }
     const benTokens = (nome) => [...new Set(benNorm(nome).split(' ').filter(t => t.length >= 2))].slice(0, 12);
-    // nomes parecidos: iguais sem acento, um contido no outro, muitos tokens em comum ou pouca distância de edição
+    /* ---- vínculo inteligente (v66) ----
+       A mesma loja é escrita de vários jeitos ("Angeloni loja 11", "Angeloni 11",
+       "Angeloni Lj 11", "Angeloni centro"). Três camadas:
+       1) autocomplete no cadastro com as lojas que já têm benefícios aprovados;
+       2) apelidos aprendidos: forma escrita confirmada vira alias da loja na base;
+       3) endereço/CEP como prova para sugerir (sempre com confirmação).
+       Vínculo automático silencioso SÓ em igualdade forte: nome canônico idêntico
+       (sem "loja/lj/filial/unidade", números mantidos: 11 ≠ 35) ou apelido conhecido.
+       "Angeloni centro" sem número nunca vincula sozinho só pelo "centro". */
+    const BEN_GENERICAS = new Set(['loja', 'lj', 'filial', 'unidade']);
+    const benCanonico = (s) => benNorm(s).split(' ')
+        .filter(t => t && !BEN_GENERICAS.has(t))
+        .map(t => /^\d+$/.test(t) ? String(parseInt(t, 10)) : t).join(' ');
+    const benNumeros = (s) => new Set(benCanonico(s).split(' ').filter(t => /^\d+$/.test(t)));
+    // números diferentes = lojas diferentes (Loja 11 nunca é a Loja 35)
+    function benNumerosCompativeis(a, b) {
+        const na = benNumeros(a), nb = benNumeros(b);
+        if (!na.size || !nb.size) return true;
+        return [...na].every(n => nb.has(n)) && [...nb].every(n => na.has(n));
+    }
+    // igualdade forte: nome canônico idêntico ou apelido já aprendido
+    function benIgualdadeForte(c, nome) {
+        const alvo = benCanonico(nome);
+        if (!alvo) return false;
+        if (benCanonico(c.nome) === alvo) return true;
+        return (c.aliases || []).some(a => benCanonico(a) === alvo);
+    }
+    // nomes parecidos (só gera sugestão/confirmação, nunca vínculo automático)
     function benParecida(a, b) {
-        const na = benNorm(a), nb = benNorm(b);
+        const na = benCanonico(a), nb = benCanonico(b);
         if (!na || !nb) return false;
+        if (!benNumerosCompativeis(a, b)) return false;
         if (na === nb) return true;
         const ta = new Set(na.split(' ')), tb = new Set(nb.split(' '));
         const comuns = [...ta].filter(t => tb.has(t)).length;
-        if (comuns >= Math.min(ta.size, tb.size)) return true;   // um nome contido no outro (só gera confirmação, nunca vínculo automático)
+        if (comuns >= Math.min(ta.size, tb.size)) return true;   // um nome contido no outro
         if (comuns / Math.max(ta.size, tb.size) >= 0.6) return true;
+        // "Angeloni centro" x "Angeloni 11": mesma rede, um lado com número e o outro
+        // com bairro/apelido — parecida o bastante para PERGUNTAR (nunca vincula sozinho)
+        const pa = na.split(' '), pb = nb.split(' ');
+        if (pa[0] === pb[0] && pa.length > 1 && pb.length > 1
+            && (benNumeros(a).size > 0) !== (benNumeros(b).size > 0)) return true;
         return distancia(na, nb) <= Math.max(2, Math.floor(Math.max(na.length, nb.length) * 0.2));
     }
-    // lojas já registradas na base de benefícios com nome igual/parecido (para vincular no cadastro)
+    const benParecidaComApelidos = (c, nome) => {
+        if (benParecida(c.nome, nome) || (c.aliases || []).some(a => benParecida(a, nome))) return true;
+        // bairro/cidade do registro batendo com o nome escrito ("Angeloni centro")
+        const partes = benCanonico(nome).split(' ');
+        const local = new Set(benNorm(c.local || '').split(' ').filter(Boolean));
+        return partes.length > 1 && benCanonico(c.nome).split(' ')[0] === partes[0]
+            && benNumerosCompativeis(c.nome, nome)
+            && partes.slice(1).every(t => local.has(t));
+    };
+    // lista (em cache na sessão) das lojas da base que já têm benefícios aprovados
+    let benCacheLojas = null, benCacheLojasEm = 0;
+    async function benLojasComBeneficios() {
+        if (!db) return [];
+        if (benCacheLojas && Date.now() - benCacheLojasEm < 60000) return benCacheLojas;
+        const busca = getDocs(query(collection(db, 'beneficiosLojas'), where('temAprovados', '==', true)));
+        const limite = new Promise(res => setTimeout(() => res(null), 4000));   // nunca trava o cadastro
+        const snap = await Promise.race([busca, limite]);
+        if (!snap) return benCacheLojas || [];
+        benCacheLojas = snap.docs.map(d => ({ chave: d.id, ...d.data() })).slice(0, 300);
+        benCacheLojasEm = Date.now();
+        return benCacheLojas;
+    }
+    // autocomplete: lojas com benefícios cujo nome/apelido casa com o que está sendo digitado
+    async function benSugerirLojas(texto) {
+        const q = benCanonico(texto);
+        if (q.length < 3) return [];
+        const lista = await benLojasComBeneficios().catch(() => []);
+        const pontos = (c) => {
+            const nomes = [benCanonico(c.nome), ...(c.aliases || []).map(benCanonico)];
+            if (nomes.some(n => n === q)) return 100;
+            if (nomes.some(n => n.startsWith(q))) return 80;
+            if (nomes.some(n => n.split(' ').some(t => t.startsWith(q.split(' ').pop())) && benNumerosCompativeis(c.nome, texto))) return 60;
+            if (nomes.some(n => n.includes(q))) return 40;
+            return benParecidaComApelidos(c, texto) ? 20 : 0;
+        };
+        return lista.map(c => ({ c, p: pontos(c) })).filter(x => x.p > 0)
+            .sort((a, b) => b.p - a.p || String(a.c.nome).localeCompare(String(b.c.nome), 'pt-BR'))
+            .slice(0, 5).map(x => x.c);
+    }
+    // lojas da base com nome igual/parecido (para vincular no cadastro e na tela de benefícios)
     async function benBuscarLojasParecidas(nome) {
+        if (!db || !benNorm(nome)) return [];
+        const lista = await benLojasComBeneficios().catch(() => []);
+        const achadas = lista.filter(c => benParecidaComApelidos(c, nome));
+        if (achadas.length) return achadas;
+        // reserva: busca por token (cobre loja registrada ainda sem o selo em cache)
         const tokens = benTokens(nome);
-        if (!tokens.length || !db) return [];
+        if (!tokens.length) return [];
         const busca = getDocs(query(collection(db, 'beneficiosLojas'), where('tokens', 'array-contains', tokens[0])));
-        const limite = new Promise(res => setTimeout(() => res(null), 4000));   // nunca trava o cadastro da loja
+        const limite = new Promise(res => setTimeout(() => res(null), 4000));
         const snap = await Promise.race([busca, limite]);
         if (!snap) return [];
-        return snap.docs.map(d => ({ chave: d.id, ...d.data() })).filter(c => benParecida(c.nome, nome));
+        return snap.docs.map(d => ({ chave: d.id, ...d.data() })).filter(c => benParecidaComApelidos(c, nome));
+    }
+    // aprende a forma escrita como apelido da loja (só após confirmação/escolha do usuário)
+    function benAprenderApelido(c, nomeEscrito) {
+        try {
+            const alias = benNorm(nomeEscrito).slice(0, 120);
+            if (!c || !c.chave || !alias || !db) return;
+            if (benCanonico(alias) === benCanonico(c.nome)) return;                    // já é o nome canônico
+            if ((c.aliases || []).some(a => benCanonico(a) === benCanonico(alias))) return;   // já conhecido
+            if ((c.aliases || []).length >= 30) return;
+            const tokens = [...new Set([...(c.tokens || []), ...benTokens(alias)])].slice(0, 24);
+            updateDoc(doc(db, 'beneficiosLojas', c.chave), { aliases: arrayUnion(alias), tokens, atualizadoEm: serverTimestamp() })
+                .then(() => { benCacheLojas = null; })
+                .catch(e => console.warn('benAprenderApelido:', e));
+        } catch (e) { console.warn('benAprenderApelido:', e); }
+    }
+    /* endereço como prova: tokens do endereço + CEP guardados no registro da loja */
+    const benCep = (endereco) => { const m = String(endereco || '').match(/\d{5}-?\d{3}/); return m ? m[0].replace('-', '') : ''; };
+    const benEnderecoTokens = (endereco) => [...new Set(benNorm(endereco).split(' ')
+        .filter(t => t.length >= 3 && !/^\d+$/.test(t)))].slice(0, 24);
+    // semelhança forte de endereço: mesmo CEP, ou maioria dos tokens do endereço em comum
+    function benEnderecoParecido(c, endereco) {
+        if (!endereco) return false;
+        const cep = benCep(endereco);
+        if (cep && c.cep && cep === c.cep) return true;
+        const meus = new Set(benEnderecoTokens(endereco));
+        const dela = new Set(c.enderecoTokens && c.enderecoTokens.length ? c.enderecoTokens : benEnderecoTokens(c.endereco));
+        if (meus.size < 3 || dela.size < 3) return false;
+        const comuns = [...meus].filter(t => dela.has(t)).length;
+        return comuns >= 3 && comuns / Math.min(meus.size, dela.size) >= 0.7;
+    }
+    // candidata por endereço: endereço forte + nome minimamente parecido (1ª palavra igual)
+    async function benCandidataPorEndereco(nome, endereco) {
+        if (!endereco) return null;
+        const lista = await benLojasComBeneficios().catch(() => []);
+        const primeira = benCanonico(nome).split(' ')[0];
+        return lista.find(c => benNumerosCompativeis(c.nome, nome)
+            && benCanonico(c.nome).split(' ')[0] === primeira
+            && benEnderecoParecido(c, endereco)) || null;
     }
     function benCategorias() {
         const lista = [...BEN_CATEGORIAS_FIXAS];
@@ -4335,6 +4504,11 @@ ${(!l.endereco || enderecoEditando === l.id) ? `
             if (!st.vinculada && !st.itens.length && l) {
                 const candidatas = await benBuscarLojasParecidas(l.nome).catch(() => []);
                 st.parecida = candidatas.find(c => c.temAprovados && c.chave !== st.chave) || null;
+                // endereço como prova: mesmo sem nome parecido, endereço forte sugere o vínculo
+                if (!st.parecida && l.endereco) {
+                    const porEndereco = await benCandidataPorEndereco(l.nome, l.endereco).catch(() => null);
+                    if (porEndereco && porEndereco.chave !== st.chave) st.parecida = porEndereco;
+                }
             } else st.parecida = null;
         } catch (e) {
             console.warn('beneficios:', e);
@@ -4360,6 +4534,8 @@ ${(!l.endereco || enderecoEditando === l.id) ? `
         const st = benEstado; if (!st || !chave) return;
         try {
             await updateDoc(refLoja(st.lojaId), { beneficioChave: chave });
+            const l = lojas.find(x => x.id === st.lojaId);
+            if (l && st.parecida && st.parecida.chave === chave) benAprenderApelido(st.parecida, l.nome);
             st.chave = chave; st.vinculada = true; st.parecida = null; st.carregando = true;
             benRender();
             await benCarregar();
@@ -4472,11 +4648,24 @@ ${(!l.endereco || enderecoEditando === l.id) ? `
         const autorNome = ((userInfo && userInfo.displayName) || '').slice(0, 120);
         const autorEmail = ((userInfo && userInfo.email) || '').slice(0, 160);
         try {
-            // registro da loja na base compartilhada (sem mexer no selo de aprovados)
-            await setDoc(doc(db, 'beneficiosLojas', st.chave), {
-                chave: st.chave, nome: l.nome.slice(0, 120), nomeNorm: benNorm(l.nome), tokens: benTokens(l.nome),
-                endereco: (l.endereco || '').slice(0, 200), local: benLocalDoEndereco(l.endereco), atualizadoEm: serverTimestamp(),
-            }, { merge: true });
+            // registro da loja na base compartilhada (sem mexer no selo de aprovados e
+            // sem renomear a loja canônica quando o vínculo veio de outro nome escrito)
+            const refBenLoja = doc(db, 'beneficiosLojas', st.chave);
+            const jaExiste = await getDoc(refBenLoja).then(s => s.exists() ? s.data() : null).catch(() => null);
+            const dadosEndereco = {
+                endereco: (l.endereco || '').slice(0, 200), local: benLocalDoEndereco(l.endereco),
+                enderecoTokens: benEnderecoTokens(l.endereco), cep: benCep(l.endereco),
+                atualizadoEm: serverTimestamp(),
+            };
+            if (jaExiste) {
+                await setDoc(refBenLoja, { ...dadosEndereco, aliases: arrayUnion(benNorm(l.nome).slice(0, 120)) }, { merge: true });
+            } else {
+                await setDoc(refBenLoja, {
+                    chave: st.chave, nome: l.nome.slice(0, 120), nomeNorm: benNorm(l.nome), tokens: benTokens(l.nome),
+                    aliases: [], ...dadosEndereco,
+                }, { merge: true });
+            }
+            benCacheLojas = null;
             if (sugerindo) {
                 await addDoc(collection(db, 'beneficiosCategorias'), {
                     nome: categoria, nomeNorm: benNorm(categoria), icone: categoriaIcone,
@@ -4608,7 +4797,8 @@ ${(!l.endereco || enderecoEditando === l.id) ? `
                     const colecao = tipo === 'categoria' ? 'beneficiosCategorias' : 'beneficiosItens';
                     await updateDoc(doc(db, colecao, id), { status: decisao, decididoEm: serverTimestamp(), decididoPor: uid });
                     if (tipo === 'beneficio' && aprovado) {
-                        await setDoc(doc(db, 'beneficiosLojas', item.chaveLoja), { temAprovados: true, atualizadoEm: serverTimestamp() }, { merge: true });
+                        await setDoc(doc(db, 'beneficiosLojas', item.chaveLoja), { temAprovados: true, qtdAprovados: increment(1), atualizadoEm: serverTimestamp() }, { merge: true });
+                        benCacheLojas = null;
                     }
                     const mensagem = tipo === 'categoria'
                         ? (aprovado ? `Parabéns, sua sugestão de categoria foi aceita: ${item.nome} agora é uma categoria válida para todos.`
