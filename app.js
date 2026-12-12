@@ -17,7 +17,7 @@ document.addEventListener('error', (e) => {
         from "https://www.gstatic.com/firebasejs/10.14.1/firebase-messaging.js";
 
     /* ================= utilidades ================= */
-    const VERSAO_APP = 'v68';
+    const VERSAO_APP = 'v69';
     const elVersao = document.getElementById('versao-login'); if (elVersao) elVersao.textContent = VERSAO_APP;
     const API_BASE = 'https://promotor-ajudante.vercel.app';
     const SETORES = ['Bebidas', 'Doces', 'Higiene', 'Laticínios', 'Leites', 'Limpeza', 'Massas congeladas', 'Molhos', 'Pães', 'Salgadinhos', 'Temperos'];
@@ -2644,6 +2644,7 @@ document.addEventListener('error', (e) => {
     }
 
     function htmlLojas() {
+        benAtualizarIndicadores();
         const itens = lojas.map(l => {
             const qtd = produtos.filter(p => p.lojaId === l.id).length;
             return `
@@ -2654,11 +2655,10 @@ document.addEventListener('error', (e) => {
                     </div>
                     <div class="flex items-center gap-2 truncate cursor-pointer" data-act="verLoja" data-id="${esc(l.id)}">
                         <div class="truncate">
-                            <div class="font-black uppercase italic text-[13px] text-white leading-tight break-words pr-2">${esc(l.nome)}</div>
+                            <div class="font-black uppercase italic text-[13px] text-white leading-tight break-words pr-2">${esc(l.nome)}${benTemBeneficioAprovado(l) ? ' <i data-lucide="gift" class="w-3.5 h-3.5 text-sky-400 inline-block align-[-2px]" aria-label="Tem benefícios"></i>' : ''}</div>
                             <div class="text-[8px] text-amber-500 font-bold uppercase">${(l.marcas || []).length ? (l.marcas.length + ' ' + plural(l.marcas.length, 'MARCA', 'MARCAS') + ' · ') : ''}${qtd} ${plural(qtd, 'PRODUTO', 'PRODUTOS')}</div>
                             ${(() => { const d = diasDesdeUltimaVisita(l); return (d === null || d > DIAS_SEM_VISITA) ? `<div class="text-[8px] text-red-500 font-black uppercase">${d === null ? 'Sem visita há mais de 90 dias' : 'Sem visita há ' + d + ' dias'}</div>` : ''; })()}
                         </div>
-                        <button data-act="renomearLoja" data-id="${esc(l.id)}" class="p-1 text-blue-400 opacity-60" aria-label="Renomear"><i data-lucide="pen-line" class="w-3.5 h-3.5"></i></button>
                     </div>
                 </div>
                 <div class="flex gap-2 ml-2">
@@ -2771,15 +2771,12 @@ document.addEventListener('error', (e) => {
                 <div class="text-[8px] text-amber-500 font-bold uppercase">${sem.length} ${plural(sem.length, 'PRODUTO', 'PRODUTOS')}${resumoVenc(sem)}</div>
             </div>` : '';
         return `
-            <div class="flex items-center justify-between mb-6">
-                <button class="flex items-center gap-2 flex-1 truncate text-left" data-act="voltarLojas">
+            <div class="flex items-center mb-6">
+                <button class="flex items-center gap-2 min-w-0 text-left" data-act="voltarLojas">
                     <i data-lucide="chevron-left" class="w-6 h-6 text-amber-500 shrink-0"></i>
                     <h2 class="font-black uppercase text-amber-500 italic text-lg truncate">${esc(l.nome)}</h2>
                 </button>
-                <div class="flex items-center gap-2 shrink-0 ml-2">
-                    <button data-act="checklistAbrir" data-id="${esc(l.id)}" class="bg-amber-500 text-gray-950 px-3 py-2 rounded-xl text-[10px] font-black uppercase">✓ CHECK LIST</button>
-                    <button data-act="addMarca" data-id="${esc(l.id)}" class="bg-amber-500 text-gray-950 px-3 py-2 rounded-xl text-[10px] font-black uppercase">+ MARCA</button>
-                </div>
+                <button data-act="renomearLoja" data-id="${esc(l.id)}" class="p-1.5 text-blue-400 opacity-70 shrink-0" aria-label="Editar nome da loja"><i data-lucide="pen-line" class="w-4 h-4"></i></button>
             </div>
             ${(() => {
                 const i = infoDiaLoja(l);
@@ -2789,10 +2786,11 @@ document.addEventListener('error', (e) => {
                     .sort((x, y) => (y.data + y.hora).localeCompare(x.data + x.hora));
                 const ult = validas[0];
                 const ultTxt = ult ? `Última visita: <b class="text-white">${dataBR(ult.data)} às ${ult.hora}</b>` : 'Nenhuma visita registrada';
+                const btnBase = 'inline-flex items-center min-h-[36px] px-2.5 rounded-md border text-[9px] font-bold uppercase whitespace-nowrap';
                 let acao = '';
-                if (i.semHoje) acao = `<span class="px-2 py-1 rounded-md border border-red-600/50 text-red-400 text-[9px] font-bold uppercase whitespace-nowrap">Sem visita hoje</span>`;
-                else if (i.visitouHoje) acao = `<span class="px-3 py-2 rounded-xl border border-green-500/60 text-green-400 text-[10px] font-black uppercase">✓ Visitada hoje às ${i.visitouHoje.hora}</span><button data-act="desfazerVisitaHoje" data-id="${esc(l.id)}" class="px-3 py-2 rounded-xl border border-red-600/50 text-red-400 text-[10px] font-black uppercase">Desfazer visita de hoje</button>`;
-                else if (i.atendeHoje) acao = `<div class="flex flex-row gap-1.5 flex-nowrap"><button data-act="visitaRegistrar" data-id="${esc(l.id)}" class="px-2 py-1 rounded-md border border-amber-500/60 text-amber-500 text-[9px] font-bold uppercase whitespace-nowrap">Registrar visita</button>${solicitacaoPendente(l.id) ? `<span class="px-2 py-1 rounded-md border border-amber-500/60 text-amber-500 text-[9px] font-bold uppercase whitespace-nowrap">Aguardando aprovação</span>` : `<button data-act="semVisitaEscolha" data-id="${esc(l.id)}" class="px-2 py-1 rounded-md border border-red-600/50 text-red-400 text-[9px] font-bold uppercase whitespace-nowrap">Sem visita</button>`}</div>`;
+                if (i.semHoje) acao = `<span class="${btnBase} border-red-600/50 text-red-400">Sem visita hoje</span>`;
+                else if (i.visitouHoje) acao = `<div class="flex flex-row gap-1.5 flex-wrap"><span class="${btnBase} border-green-500/60 text-green-400">✓ Visitada hoje às ${i.visitouHoje.hora}</span><button data-act="desfazerVisitaHoje" data-id="${esc(l.id)}" class="${btnBase} border-red-600/50 text-red-400">Desfazer visita de hoje</button></div>`;
+                else if (i.atendeHoje) acao = `<div class="flex flex-row gap-1.5 flex-nowrap"><button data-act="visitaRegistrar" data-id="${esc(l.id)}" class="${btnBase} border-amber-500/60 text-amber-500">Registrar visita</button>${solicitacaoPendente(l.id) ? `<span class="${btnBase} border-amber-500/60 text-amber-500">Aguardando aprovação</span>` : `<button data-act="semVisitaEscolha" data-id="${esc(l.id)}" class="${btnBase} border-red-600/50 text-red-400">Sem visita</button>`}</div>`;
                 let aviso = '';
                 if (!i.dias.length) aviso = '<div class="text-[10px] text-gray-500 mt-2">Defina os dias de visita abaixo.</div>';
                 else if (!i.atendeHoje && i.proximo) {
@@ -2802,8 +2800,9 @@ document.addEventListener('error', (e) => {
                 const endTxt = l.endereco
                     ? `<div class="flex items-center gap-2 text-[10px] text-gray-400 mb-2"><span class="flex-1">${esc(l.endereco)}</span><button data-act="enderecoEditar" data-id="${esc(l.id)}" class="text-amber-500 p-1" aria-label="Editar endereço"><i data-lucide="pencil" class="w-3 h-3"></i></button></div>`
                     : '';
-                const benBtn = `<button data-act="benAbrir" data-id="${esc(l.id)}" class="px-2 py-1 rounded-md border border-sky-500/60 text-sky-400 text-[9px] font-bold uppercase whitespace-nowrap">Benefícios</button>`;
-                return `<div class="card-app p-3 mb-2">${endTxt}<div class="text-[10px] text-gray-200 font-semibold">${ultTxt}</div><div class="text-[10px] text-gray-200 font-semibold mt-1">${proximaVisitaTxt(l)}</div>${validas.length > 1 ? `<div class="text-[10px] text-gray-400 mt-1">Visitas anteriores: ${validas.slice(1, 6).map(v => `${dataBR(v.data)} às ${v.hora}`).join(' · ')}</div>` : ''}${aviso}</div><div class="flex flex-wrap justify-start gap-2 mb-3">${acao}${benBtn}</div>`;
+                const btnAzul = btnBase + ' border-sky-500/60 text-sky-400';
+                const linha2 = `<div class="flex flex-row gap-1.5 flex-wrap"><button data-act="checklistAbrir" data-id="${esc(l.id)}" class="${btnAzul}">✓ Check list</button><button data-act="addMarca" data-id="${esc(l.id)}" class="${btnAzul}">+ Marca</button><button data-act="benAbrir" data-id="${esc(l.id)}" class="${btnAzul}">Benefícios</button></div>`;
+                return `<div class="card-app p-3 mb-2">${endTxt}<div class="text-[10px] text-gray-200 font-semibold">${ultTxt}</div><div class="text-[10px] text-gray-200 font-semibold mt-1">${proximaVisitaTxt(l)}</div>${validas.length > 1 ? `<div class="text-[10px] text-gray-400 mt-1">Visitas anteriores: ${validas.slice(1, 6).map(v => `${dataBR(v.data)} às ${v.hora}`).join(' · ')}</div>` : ''}${aviso}</div><div class="flex flex-col items-start gap-2 mb-3">${acao}${linha2}</div>`;
             })()}
             ${checklistAberto ? htmlChecklist(l) : ''}
 ${(!l.endereco || enderecoEditando === l.id) ? `
@@ -4321,6 +4320,27 @@ ${(!l.endereco || enderecoEditando === l.id) ? `
         benCacheLojas = snap.docs.map(d => ({ chave: d.id, ...d.data() })).slice(0, 300);
         benCacheLojasEm = Date.now();
         return benCacheLojas;
+    }
+    /* indicativo discreto nos cards da lista (v69, modelo 1): presentinho azul
+       miniatura depois do nome da loja que já tem benefício aprovado. Usa o
+       mesmo cache de benLojasComBeneficios; a lista nunca espera a rede —
+       quando a resposta chega, redesenha só se ainda estiver na lista. */
+    let benIndicadoresEm = 0, benIndicadoresBuscando = false;
+    function benTemBeneficioAprovado(l) {
+        const lista = benCacheLojas || [];
+        if (!lista.length || !l) return false;
+        const chave = l.beneficioChave || benChaveLoja(l.nome, l.endereco);
+        return lista.some(c => c.chave === chave || benIgualdadeForte(c, l.nome));
+    }
+    function benAtualizarIndicadores() {
+        if (!db || benIndicadoresBuscando) return;
+        if (benCacheLojas && Date.now() - benCacheLojasEm < 60000) return;
+        if (Date.now() - benIndicadoresEm < 60000) return;   // offline/erro: não martela a rede a cada render
+        benIndicadoresBuscando = true;
+        benLojasComBeneficios()
+            .then(() => { benIndicadoresEm = Date.now(); if (view.tab === 'l' && !view.lojaId) desenhar(); })
+            .catch(() => { benIndicadoresEm = Date.now(); })
+            .finally(() => { benIndicadoresBuscando = false; });
     }
     // autocomplete: lojas com benefícios cujo nome/apelido casa com o que está sendo digitado
     async function benSugerirLojas(texto) {
