@@ -17,7 +17,7 @@ document.addEventListener('error', (e) => {
         from "https://www.gstatic.com/firebasejs/10.14.1/firebase-messaging.js";
 
     /* ================= utilidades ================= */
-    const VERSAO_APP = 'v71';
+    const VERSAO_APP = 'v72';
     const elVersao = document.getElementById('versao-login'); if (elVersao) elVersao.textContent = VERSAO_APP;
     const API_BASE = 'https://promotor-ajudante.vercel.app';
     const SETORES = ['Bebidas', 'Doces', 'Higiene', 'Laticínios', 'Leites', 'Limpeza', 'Massas congeladas', 'Molhos', 'Pães', 'Salgadinhos', 'Temperos'];
@@ -2742,7 +2742,7 @@ document.addEventListener('error', (e) => {
                 let acao = '';
                 if (i.semHoje) acao = `<span class="${btnBase} border-red-600/50 text-red-400">Sem visita hoje</span>`;
                 else if (i.visitouHoje) acao = `<span class="${btnBase} border-green-500/60 text-green-400">✓ Visitada hoje às ${i.visitouHoje.hora}</span><button data-act="desfazerVisitaHoje" data-id="${esc(l.id)}" class="${btnBase} border-red-600/50 text-red-400">Desfazer visita</button>`;
-                else if (i.atendeHoje) acao = `<button data-act="visitaRegistrar" data-id="${esc(l.id)}" class="${btnBase} border-amber-500/60 text-amber-500">Registrar visita</button>${solicitacaoPendente(l.id) ? `<span class="${btnBase} border-amber-500/60 text-amber-500">Aguardando aprovação</span>` : `<button data-act="semVisitaEscolha" data-id="${esc(l.id)}" class="${btnBase} border-red-600/50 text-red-400">Sem visita</button>`}`;
+                else if (i.atendeHoje) acao = solicitacaoPendente(l.id) ? `<span class="${btnBase} border-amber-500/60 text-amber-500">Aguardando aprovação</span>` : `<button data-act="semVisitaEscolha" data-id="${esc(l.id)}" class="${btnBase} border-red-600/50 text-red-400">Sem visita</button>`;
                 let aviso = '';
                 if (!i.dias.length) aviso = '<div class="text-[10px] text-gray-500 mt-2">Defina os dias de visita abaixo.</div>';
                 else if (!i.atendeHoje && i.proximo) {
@@ -3566,6 +3566,7 @@ ${(!l.endereco || enderecoEditando === l.id) ? `
             };
             if (view.venc) {
                 updateDoc(refVenc(view.venc), dados).catch(erroVenc);
+                registrarVisitaAuto(lojaId);
                 ir('r');
                 return;
             }
@@ -3629,6 +3630,7 @@ ${(!l.endereco || enderecoEditando === l.id) ? `
                 if (igual) return refreshCampoMarca(lojaId, igual.id);
                 const nova = { id: 'm' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5), nome: marcaCanonica(n).slice(0, 60) };
                 updateDoc(refLoja(l.id), { marcas: [...marcas, nova] }).catch(erroDb);
+                registrarVisitaAuto(l.id);
                 refreshCampoMarca(lojaId, nova.id, [nova]);
             }});
         },
@@ -3641,6 +3643,7 @@ ${(!l.endereco || enderecoEditando === l.id) ? `
                 if (marcas.some(m => chaveMarca(m.nome) === chaveMarca(n))) return aviso('ESSA MARCA JÁ EXISTE NESTA LOJA.', { soConfirmar: true });
                 const nova = { id: 'm' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5), nome: marcaCanonica(n).slice(0, 60) };
                 updateDoc(refLoja(l.id), { marcas: [...marcas, nova] }).catch(erroDb);
+                registrarVisitaAuto(l.id);
             }});
         },
         renomearMarca: (d) => {
@@ -3700,7 +3703,7 @@ ${(!l.endereco || enderecoEditando === l.id) ? `
             if (fotoCod) fotoCodigoAtual = null;
             if (cod) registrarNomeCodigo(cod, { nome: dados.nome, setor: dados.setor, marcaNome });
             const voltar = view.origem ? { lojaId: view.origem, marcaId: view.origemMarca } : null;
-            if (view.prod) updateDoc(refProd(view.prod), dados).catch(erroDb);
+            if (view.prod) { updateDoc(refProd(view.prod), dados).catch(erroDb); registrarVisitaAuto(lojaId); }
             else addDoc(colProd(), { ...dados, criadoEm: serverTimestamp() }).then(r => { ultimoRegistro = { colecao: 'produtos', id: r.id, nome: dados.nome }; registrarVisitaAuto(lojaId); }).catch(erroDb);
             if (voltar) ir('l', voltar); else ir('h');
         },
@@ -4626,6 +4629,7 @@ ${(!l.endereco || enderecoEditando === l.id) ? `
                 autorUid: uid, autorNome, autorEmail, status: 'pendente',
                 criadoEm: serverTimestamp(), decididoEm: null, decididoPor: null,
             });
+            registrarVisitaAuto(l.id);
         } catch (e) {
             console.warn('benEnviar:', e);
             st.enviando = false; benRender();
