@@ -17,7 +17,8 @@ document.addEventListener('error', (e) => {
         from "https://www.gstatic.com/firebasejs/10.14.1/firebase-messaging.js";
 
     /* ================= utilidades ================= */
-    const VERSAO_APP = 'v82';
+    const VERSAO_APP = 'v83';
+    if (screen.orientation && screen.orientation.lock) screen.orientation.lock('portrait').catch(() => {});
     const elVersao = document.getElementById('versao-login'); if (elVersao) elVersao.textContent = VERSAO_APP;
     const API_BASE = 'https://promotor-ajudante.vercel.app';
     const SETORES = ['Bebidas', 'Doces', 'Higiene', 'Laticínios', 'Leites', 'Limpeza', 'Massas congeladas', 'Molhos', 'Pães', 'Salgadinhos', 'Temperos'];
@@ -283,6 +284,10 @@ document.addEventListener('error', (e) => {
         }
     }
     async function pdvAbrirCamera() {
+        // libera a rotacao so na camera: em paisagem a tela gira junto e o
+        // quadro ja vem em pe; ao fechar, volta a travar em retrato
+        if (screen.orientation && screen.orientation.unlock) { try { screen.orientation.unlock(); } catch (e) {} }
+        pdvOuvirInclinacao();
         $('#pdv-trocar').classList.toggle('hidden', !pdvLojaValida());
         const box = $('#pdv'); box.classList.remove('hidden'); box.classList.add('flex');
         const temNome = !!(userInfo && userInfo.displayName);
@@ -336,6 +341,7 @@ document.addEventListener('error', (e) => {
         await pdvAbrirCamera();
     }
     function pdvFechar() {
+        if (screen.orientation && screen.orientation.lock) screen.orientation.lock('portrait').catch(() => {});
         if (pdv.stream) { pdv.stream.getTracks().forEach(t => t.stop()); pdv.stream = null; }
         pdv.blob = null;
         const v = $('#pdv-video'); if (v) v.srcObject = null;
@@ -345,6 +351,23 @@ document.addEventListener('error', (e) => {
     // (sensor na horizontal) mesmo com o aparelho em outra posição. Se o formato
     // do quadro não combina com a posição da tela no clique, gira 90° para a
     // foto sair em pé (paisagem continua paisagem, retrato continua retrato).
+    // Posicao fisica do aparelho (sensor), independente da tela travada:
+    // gamma -90 = topo do aparelho para a esquerda, +90 = para a direita.
+    let pdvInclinacao = null;
+    function pdvOuvirInclinacao() {
+        if (pdvOuvirInclinacao.on) return; pdvOuvirInclinacao.on = true;
+        window.addEventListener('deviceorientation', (e) => {
+            if (typeof e.gamma === 'number' && typeof e.beta === 'number') pdvInclinacao = { gamma: e.gamma, beta: e.beta };
+        });
+    }
+    // Tela travada em retrato mas aparelho deitado: o quadro vem em retrato
+    // com a cena deitada; gira para a foto sair em paisagem em pe.
+    function pdvCorrecaoFisica(inc, anguloTela, vw, vh) {
+        if (!inc || vw > vh) return 0;
+        if (anguloTela === 90 || anguloTela === 270) return 0;
+        if (Math.abs(inc.gamma) <= 45 || Math.abs(inc.beta) >= 45) return 0;
+        return inc.gamma < 0 ? 90 : -90;
+    }
     function pdvCorrecaoRotacao(vw, vh, anguloTela) {
         const telaPaisagem = anguloTela === 90 || anguloTela === 270;
         const quadroPaisagem = vw > vh;
@@ -375,7 +398,7 @@ document.addEventListener('error', (e) => {
         // foto externa (câmera nativa) já vem corrigida pelo EXIF; a do app,
         // corrige pela posição da tela registrada no clique
         const vw = FW, vh = FH;
-        const correcao = imgExt ? 0 : pdvCorrecaoRotacao(vw, vh, anguloTela);
+        const correcao = imgExt ? 0 : (pdvCorrecaoRotacao(vw, vh, anguloTela) || pdvCorrecaoFisica(pdvInclinacao, anguloTela, vw, vh));
         const W0 = correcao ? vh : vw, H0 = correcao ? vw : vh;
         const c = $('#pdv-canvas'); c.width = W0; c.height = H0;
         const ctx = c.getContext('2d');
