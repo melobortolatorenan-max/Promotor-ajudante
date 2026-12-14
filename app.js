@@ -17,7 +17,7 @@ document.addEventListener('error', (e) => {
         from "https://www.gstatic.com/firebasejs/10.14.1/firebase-messaging.js";
 
     /* ================= utilidades ================= */
-    const VERSAO_APP = 'v75';
+    const VERSAO_APP = 'v76';
     const elVersao = document.getElementById('versao-login'); if (elVersao) elVersao.textContent = VERSAO_APP;
     const API_BASE = 'https://promotor-ajudante.vercel.app';
     const SETORES = ['Bebidas', 'Doces', 'Higiene', 'Laticínios', 'Leites', 'Limpeza', 'Massas congeladas', 'Molhos', 'Pães', 'Salgadinhos', 'Temperos'];
@@ -291,6 +291,7 @@ document.addEventListener('error', (e) => {
         pdv.blob = null;
         $('#pdv-share').classList.add('invisible');
         logoParaMarca();
+        await pdvIniciarCamera();
     }
     // Câmera nativa do celular: a foto já sai na posição certa
     function pdvAbrirCameraNativa() {
@@ -331,8 +332,7 @@ document.addEventListener('error', (e) => {
     }
     async function pdvAbrir() {
         if (!userInfo) { pdvAbrirCameraNativa(); return; }   // sem login: sem loja, direto para a câmera
-        if (!pdvLojaValida()) return pdvListaLojas(() => pdvAbrirCameraNativa());
-        pdvAbrirCameraNativa();
+        if (!pdvLojaValida()) return pdvListaLojas(() => pdvAbrirCamera());
         await pdvAbrirCamera();
     }
     function pdvFechar() {
@@ -385,7 +385,7 @@ document.addEventListener('error', (e) => {
         const ag = new Date();
         const stamp = isoLocal(ag) + ' ' + String(ag.getHours()).padStart(2, '0') + '-' + String(ag.getMinutes()).padStart(2, '0') + '-' + String(ag.getSeconds()).padStart(2, '0');
         pdv.nomeArq = `Promotor Ajudante - foto pdv - ${stamp}.jpg`;
-        pdvSalvar();                                   // salva em silêncio, sem aviso
+        await pdvSalvarNuvem();                        // nuvem do app, sem salvar na galeria
         const bx2 = $('#pdv'); bx2.classList.add('hidden'); bx2.classList.remove('flex');
         toast('Foto salva.');
         if (pdvLoja) registrarVisitaAuto(pdvLoja.lojaId);
@@ -428,6 +428,64 @@ document.addEventListener('error', (e) => {
         pdv.nomeArq = `Promotor Ajudante - foto pdv - ${stamp}.jpg`;
         pdvSalvar();
         toast('Foto salva.');
+    }
+
+    const PDV_PRAZOS = [[24,'24h'],[48,'48h'],[72,'3 dias'],[120,'5 dias'],[168,'1 semana']];
+    const pdvPrazoHoras = () => { const v = parseInt(localStorage.getItem('pdv_prazo_horas') || '48', 10); return PDV_PRAZOS.some(p => p[0] === v) ? v : 48; };
+    async function pdvSalvarNuvem() {
+        try {
+            const bmp = await createImageBitmap(pdv.blob);
+            const esc = Math.min(1, 1280 / Math.max(bmp.width, bmp.height));
+            const c = document.createElement('canvas'); c.width = Math.round(bmp.width * esc); c.height = Math.round(bmp.height * esc);
+            c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
+            const dataUrl = c.toDataURL('image/jpeg', 0.72);
+            const agora = Date.now();
+            await addDoc(collection(db, 'users', uid, 'fotosPdv'), { lojaId: pdvLoja ? pdvLoja.lojaId : '', lojaNome: pdvLoja ? pdvLoja.nome : '', nomeArq: pdv.nomeArq, dataUrl, criadoEm: agora, expiraEm: agora + pdvPrazoHoras() * 3600000 });
+        } catch (e) { erroDb(e); }
+    }
+    async function pdvLimparExpiradas() {
+        if (!uid) return;
+        try { const snap = await getDocs(collection(db, 'users', uid, 'fotosPdv')); const ag = Date.now();
+            await Promise.all(snap.docs.filter(d => (d.data().expiraEm || 0) <= ag).map(d => deleteDoc(d.ref))); } catch (e) {}
+    }
+    function pdvRestante(expiraEm) { const ms = expiraEm - Date.now(); if (ms <= 0) return 'expirada'; const h = Math.floor(ms / 3600000), m = Math.floor(ms % 3600000 / 60000); return h >= 24 ? `apaga em ${Math.floor(h/24)}d ${h%24}h` : `apaga em ${h}h ${m}min`; }
+    let pdvFotosCache = [];
+    async function pdvCarregarFotos() {
+        await pdvLimparExpiradas();
+        const snap = await getDocs(collection(db, 'users', uid, 'fotosPdv'));
+        pdvFotosCache = snap.docs.map(d => ({ id: d.id, ...d.data() })).filter(f => (f.expiraEm || 0) > Date.now()).sort((x, y) => y.criadoEm - x.criadoEm);
+        return pdvFotosCache;
+    }
+    async function pdvPastasCarregar() {
+        try { const fotos = await pdvCarregarFotos();
+            document.querySelectorAll('[data-pasta-loja]').forEach(el => {
+                const fs = fotos.filter(f => f.lojaId === el.dataset.pastaLoja);
+                const prox = fs.length ? Math.min(...fs.map(f => f.expiraEm)) : 0;
+                el.textContent = fs.length ? `${fs.length} foto${fs.length > 1 ? 's' : ''} · ${pdvRestante(prox)}` : 'Nenhuma foto salva';
+            });
+        } catch (e) { erroDb(e); }
+    }
+    function pdvGrupoTempo(f) { const h = (Date.now() - f.criadoEm) / 3600000; return h <= 24 ? 'Últimas 24h' : h <= 72 ? '3 dias atrás' : h <= 120 ? '5 dias atrás' : 'Mais de 5 dias atrás'; }
+    async function pdvFotosLojaCarregar() {
+        const box = $('#pdv-fotos-loja'); if (!box) return;
+        try { const fotos = (await pdvCarregarFotos()).filter(f => f.lojaId === planoLoja);
+            if (!fotos.length) { box.innerHTML = '<p class="text-gray-500 text-[11px]">Nenhuma foto PDV salva nesta loja. Tire uma foto e ela fica aqui até apagar sozinha.</p>'; return; }
+            box.innerHTML = ['Últimas 24h','3 dias atrás','5 dias atrás','Mais de 5 dias atrás'].map(g => {
+                const fs = fotos.filter(f => pdvGrupoTempo(f) === g); if (!fs.length) return '';
+                return `<div class="text-[9px] text-gray-500 font-black uppercase mt-4 mb-2">${g}</div><div class="grid grid-cols-2 gap-3">` + fs.map(f => `<div class="relative card-app p-1"><img src="${f.dataUrl}" class="w-full rounded-lg" alt="Foto PDV">
+                <div class="text-[10px] px-1 py-1"><span class="text-red-400 font-bold">${pdvRestante(f.expiraEm)}</span></div>
+                <button data-act="pdvFotoCompartilhar" data-id="${esc(f.id)}" class="w-full py-2 rounded-lg bg-green-600 text-white text-[10px] font-black uppercase">Compartilhar WhatsApp</button>
+                <button data-act="pdvFotoExcluir" data-id="${esc(f.id)}" class="absolute top-2 right-2 w-7 h-7 rounded-full bg-black/80 text-red-500 font-black" aria-label="Excluir foto">✕</button></div>`).join('') + '</div>';
+            }).join('');
+        } catch (e) { erroDb(e); }
+    }
+    async function pdvFotoCompartilhar(id) {
+        try { const d = await getDoc(doc(db, 'users', uid, 'fotosPdv', id)); if (!d.exists()) return;
+            const blob = await (await fetch(d.data().dataUrl)).blob();
+            const arq = new File([blob], d.data().nomeArq || 'foto-pdv.jpg', { type: 'image/jpeg' });
+            if (navigator.canShare && navigator.canShare({ files: [arq] })) await navigator.share({ files: [arq], title: 'Foto PDV' });
+            else aviso('Este aparelho não compartilha arquivo direto. Abra a foto e compartilhe pela galeria do app.', { soConfirmar: true });
+        } catch (e) { if (!e || e.name !== 'AbortError') erroDb(e); }
     }
     async function pdvCompartilhar() {
         if (!pdv.blob) return;
@@ -1284,18 +1342,31 @@ document.addEventListener('error', (e) => {
     function planogramaRender() {
         const t = $('#planograma-corpo');
         if (!planoLoja) {
-            t.innerHTML = lojas.length
-                ? [...lojas].sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR')).map(l => `<button data-act="planogramaLoja" data-id="${esc(l.id)}" class="card-app w-full p-4 mb-3 text-left"><div class="text-white font-black italic uppercase text-sm">${esc(l.nome)}</div></button>`).join('')
-                : '<p class="text-gray-500 text-[11px]">Nenhuma loja cadastrada.</p>';
+            const prazo = pdvPrazoHoras();
+            const cardPdv = `<div class="card-app p-4 mb-3"><div class="text-[9px] text-gray-500 font-black uppercase mb-1">Foto PDV</div>
+                <p class="text-[12px] text-gray-300 mb-3">As fotos ficam salvas aqui na nuvem, sem ir pra galeria do celular, e apagam sozinhas no prazo escolhido.</p>
+                <div class="text-[9px] text-gray-500 font-black uppercase mb-2">Apagar foto depois de:</div>
+                <div class="flex gap-2 flex-wrap mb-3">${PDV_PRAZOS.map(p => `<button data-act="pdvPrazo" data-h="${p[0]}" class="px-3 py-2 rounded-xl border text-[10px] font-black uppercase ${p[0] === prazo ? 'bg-amber-500 text-black border-amber-500' : 'border-gray-700 text-gray-400'}">${p[1]}</button>`).join('')}</div>
+                </div>
+                <div class="text-[9px] text-gray-500 font-black uppercase mt-4 mb-2">Pastas por loja</div>`;
+            t.innerHTML = cardPdv + (lojas.length
+                ? [...lojas].sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR')).map(l => `<button data-act="planogramaLoja" data-id="${esc(l.id)}" class="card-app w-full p-4 mb-3 text-left flex items-center justify-between"><div><div class="text-white font-black italic uppercase text-sm">📁 ${esc(l.nome)}</div><div data-pasta-loja="${esc(l.id)}" class="text-gray-500 text-[11px]">Carregando...</div></div><i data-lucide="chevron-right" class="w-5 h-5 text-amber-500"></i></button>`).join('')
+                : '<p class="text-gray-500 text-[11px]">Nenhuma loja cadastrada.</p>');
+            (window.lucide && lucide.createIcons());
+            pdvPastasCarregar();
             return;
         }
         const l = lojas.find(x => x.id === planoLoja);
         t.innerHTML = `<div class="flex items-center justify-between mb-3">
                 <button data-act="planogramaVoltar" class="text-amber-500 font-black text-[11px] uppercase">← Lojas</button>
                 <button data-act="planogramaCamera" class="flex items-center gap-2 px-3 py-2 rounded-xl border border-amber-500 text-amber-500 text-[10px] font-black uppercase"><i data-lucide="camera" class="w-4 h-4"></i> Foto</button></div>
-            <div class="text-white font-black italic uppercase text-sm mb-3">${esc(l ? l.nome : '')}</div>
+            <div class="text-white font-black italic uppercase text-sm mb-1">📁 ${esc(l ? l.nome : '')}</div>
+            <div class="text-[9px] text-gray-500 font-black uppercase mt-3">Fotos PDV salvas</div>
+            <div id="pdv-fotos-loja" class="text-[11px] text-gray-500">Carregando...</div>
+            <div class="text-[9px] text-gray-500 font-black uppercase mt-6 mb-2">Planograma da loja</div>
             <div id="planograma-fotos" class="grid grid-cols-2 gap-3 text-[11px] text-gray-500">Carregando...</div>`;
         (window.lucide && lucide.createIcons());
+        pdvFotosLojaCarregar();
         planogramaCarregarFotos();
     }
     async function planogramaCarregarFotos() {
@@ -3346,7 +3417,7 @@ ${(!l.endereco || enderecoEditando === l.id) ? `
             ${htmlAcaoCard('Dados', 'Exportar planilha', 'Produtos e vencidos em CSV', 'exportarDados')}
             ${htmlAcaoCard('Dados', 'Exportar só vencendo', 'Produtos que vencem em 7 dias em CSV', 'exportarVencendo')}
             ${htmlAcaoCard('Relatório', 'Relatório em PDF', 'Vencidos do mês para imprimir ou salvar', 'exportarPdf')}
-            ${htmlAcaoCard('Lojas', 'Planograma lojas', lojas.length + ' lojas', 'planogramaAbrir')}`;
+            ${htmlAcaoCard('Lojas', 'Foto PDV', lojas.length + ' lojas', 'planogramaAbrir')}`;
         if (contaSub === 'sup') return `${voltar}
             <h2 class="text-amber-500 font-black italic uppercase text-lg mb-3">Superiores e relatório</h2>
             ${superiores.length ? superiores.map(s => `<div class="card-app p-4 mb-3"><div class="text-white font-black italic uppercase text-sm truncate">${esc(s.nome || s.email || 'Superior')}</div><div class="text-gray-400 text-xs truncate">${esc(s.email || '')}</div></div>`).join('') : '<p class="text-gray-500 text-sm mb-3">Nenhum superior cadastrado.</p>'}
@@ -3413,7 +3484,7 @@ ${(!l.endereco || enderecoEditando === l.id) ? `
             ${htmlAcaoCard('Dados', 'Exportar planilha', 'Produtos e vencidos em CSV', 'exportarDados')}
             ${htmlAcaoCard('Dados', 'Exportar só vencendo', 'Produtos que vencem em 7 dias em CSV', 'exportarVencendo')}
             ${htmlAcaoCard('Relatório', 'Relatório em PDF', 'Vencidos do mês para imprimir ou salvar', 'exportarPdf')}
-            ${htmlAcaoCard('Lojas', 'Planograma lojas', lojas.length + ' lojas', 'planogramaAbrir')}
+            ${htmlAcaoCard('Lojas', 'Foto PDV', lojas.length + ' lojas', 'planogramaAbrir')}
             ${htmlAcaoCard('Resumo', 'Resumo do dia', 'Retiradas e cadastros por dia', 'resumoAbrir')}
             ${htmlConvites()}
             ${htmlAcaoCard('Rota', 'Rota do dia', 'Ordem das lojas de hoje, pela distância', 'abrirRota')}
@@ -3849,7 +3920,7 @@ ${(!l.endereco || enderecoEditando === l.id) ? `
         },
         fotoPdv: () => { abaLogin('pdv'); pdvAbrir(); },
         camZoom: (d) => camZoom(d.box, Number(d.z)), camFlash: (d) => camFlash(d.box),
-        pdvCapturar: () => pdvAbrirCameraNativa(),
+        pdvCapturar: () => pdvCapturar(),
         pdvCompartilhar: () => pdvCompartilhar(),
         pdvSalvar: () => pdvSalvar(),
         pdvFechar: () => pdvFechar(),
@@ -3934,6 +4005,9 @@ ${(!l.endereco || enderecoEditando === l.id) ? `
         resumoMes: (d) => resumoMudarMes(Number(d.n)),
         resumoDia: (d) => resumoRender(d.dia),
         planogramaAbrir: () => planogramaAbrir(),
+        pdvPrazo: (d) => { localStorage.setItem('pdv_prazo_horas', d.h); planogramaRender(); },
+        pdvFotoCompartilhar: (d) => pdvFotoCompartilhar(d.id),
+        pdvFotoExcluir: (d) => aviso('Excluir esta foto PDV agora?', { ok: () => deleteDoc(doc(db, 'users', uid, 'fotosPdv', d.id)).then(pdvFotosLojaCarregar).catch(erroDb) }),
         planogramaFechar: () => planogramaFechar(),
         planogramaVoltar: () => planogramaVoltar(),
         planogramaLoja: (d) => { planoLoja = d.id; planogramaRender(); },
