@@ -17,7 +17,7 @@ document.addEventListener('error', (e) => {
         from "https://www.gstatic.com/firebasejs/10.14.1/firebase-messaging.js";
 
     /* ================= utilidades ================= */
-    const VERSAO_APP = 'v74';
+    const VERSAO_APP = 'v75';
     const elVersao = document.getElementById('versao-login'); if (elVersao) elVersao.textContent = VERSAO_APP;
     const API_BASE = 'https://promotor-ajudante.vercel.app';
     const SETORES = ['Bebidas', 'Doces', 'Higiene', 'Laticínios', 'Leites', 'Limpeza', 'Massas congeladas', 'Molhos', 'Pães', 'Salgadinhos', 'Temperos'];
@@ -606,7 +606,7 @@ document.addEventListener('error', (e) => {
             if (candidatas.length === 1) scanPendente.lojaId = candidatas[0].id;
         }
         if (view.tab === 'p' || view.tab === 'v') desenhar();
-        else ir('p', { preLoja: scanPendente.lojaId || '' });
+        else ir('p', { preLoja: scanPendente.lojaId || view.lojaId || '', origem: view.lojaId || view.origem || null, origemMarca: view.marcaId || view.origemMarca || null });
         setTimeout(aplicarScanPendente, 0);
         if (d.nome) aviso(`Produto reconhecido: <b>${esc(d.nome)}</b>. Escolha entrada ou vencido e informe a validade.`, { soConfirmar: true });
         else aviso(`Código ${esc(cod)} ainda não tem nome. Preencha o produto e salve.`, { soConfirmar: true });
@@ -3535,7 +3535,7 @@ ${(!l.endereco || enderecoEditando === l.id) ? `
         vozRota: () => vozRota(), exportarPdf: () => exportarPdf(), pdvLojaConfirmar: () => pdvLojaConfirmar(), pdvLojaCancelar: () => pdvLojaCancelar(), verSenha: () => { const i = document.getElementById('a-senha'); if (i) i.type = i.type === 'password' ? 'text' : 'password'; }, contaSub: (d) => { contaSub = d.sub || null; if (contaSub) sessionStorage.setItem('conta_sub', contaSub); else sessionStorage.removeItem('conta_sub'); desenhar(); },
         ajudaPagina: (d) => aviso(AJUDA_CONTA[d.p] || AJUDA_CONTA.menu, { titulo: 'Como funciona' }),
         novidades: () => aviso('<b>Novidades</b><br>• Benefícios da loja: veja os benefícios aprovados de cada loja e sugira novos (passam por avaliação de autenticidade).<br>• Vínculo inteligente de benefícios: ao cadastrar a loja, o app sugere lojas que já têm benefícios, aprende os jeitos de escrever o nome e reconhece pelo endereço.<br>• Aprovação da agência para sem visita, adiar e dias de visita.<br>• Relatório semanal e informativos para baixar.<br>• Configurações em grupos, com Bloco de notas e Códigos.<br>• Foto PDV: a visita só é registrada depois da foto.<br>• Caixas de aviso no estilo do app.', { titulo: 'Novidades' }), compactoAlternar: () => compactoAlternar(), semVisitaEscolha: (d) => semVisitaEscolha(d.id), semVisitaEscolhaFechar: () => semVisitaEscolhaFechar(), adiarAbrir: (d) => { semVisitaEscolhaFechar(); adiarAbrir(d.id); }, adiarEscolher: (d) => adiarEscolher(d.dia), adiarFechar: () => adiarFechar(), relatorioEnviarAgora: () => relatorioEnviarAgora(),
-        cadTipo: (d) => { const s = capturarFormCadastro(); scanPendente = s; marcaPendente = s.marcaNome || null; ir(d.tipo, { preLoja: s.lojaId || '' }); setTimeout(aplicarScanPendente, 0); },
+        cadTipo: (d) => { const s = capturarFormCadastro(); scanPendente = s; marcaPendente = s.marcaNome || null; ir(d.tipo, { preLoja: s.lojaId || '', origem: view.origem || null, origemMarca: view.origemMarca || null }); setTimeout(aplicarScanPendente, 0); },
         abrirRelVenc: () => ir('r'),
         voltarVenc: () => (view.venc || view.de === 'r') ? ir('r') : ir('h'),
         editVenc: (d) => ir('v', { venc: d.id, de: 'r' }),
@@ -3667,9 +3667,9 @@ ${(!l.endereco || enderecoEditando === l.id) ? `
                 chunkOps(ops).catch(erroDb);
             }});
         },
-        novoProd: (d) => ir('p', { preLoja: d.id, preMarca: d.marca || '', origem: (view.tab === 'l' && view.lojaId) ? view.lojaId : null, origemMarca: view.marcaId || null }),
+        novoProd: (d) => ir('p', { preLoja: d.id, preMarca: d.marca || '', origem: d.id, origemMarca: d.marca || view.marcaId || null }),
         editProd: (d) => { const p = produtos.find(x => x.id === d.id); if (p) ir('p', { prod: p.id, origem: p.lojaId, origemMarca: p.marcaId || '_sem' }); },
-        voltarForm: () => view.origem ? ir('l', { lojaId: view.origem, marcaId: view.origemMarca }) : ir('h'),
+        voltarForm: () => (view.origem || view.preLoja) ? ir('l', { lojaId: view.origem || view.preLoja, marcaId: view.origemMarca }) : ir('h'),
         delProd: (d) => aviso('REMOVER ITEM?', { ok: () => {
             const item = produtos.find(x => x.id === d.id);
             deleteDoc(refProd(d.id)).then(() => { if (item) mostrarDesfazer('Produto removido', () => setDoc(refProd(item.id), semId(item))); }).catch(erroDb);
@@ -3704,7 +3704,7 @@ ${(!l.endereco || enderecoEditando === l.id) ? `
             const dados = { nome: nome.slice(0, 120), qtd, semQtd, data, lojaId, marcaId, setor: setor || null, codigo: cod || null, fotoCodigo: fotoCod };
             if (fotoCod) fotoCodigoAtual = null;
             if (cod) registrarNomeCodigo(cod, { nome: dados.nome, setor: dados.setor, marcaNome });
-            const voltar = view.origem ? { lojaId: view.origem, marcaId: view.origemMarca } : null;
+            const voltar = (view.origem || view.preLoja) ? { lojaId: lojaId, marcaId: (lojaId === view.origem ? view.origemMarca : null) } : null;
             if (view.prod) { updateDoc(refProd(view.prod), dados).catch(erroDb); registrarVisitaAuto(lojaId); }
             else addDoc(colProd(), { ...dados, criadoEm: serverTimestamp() }).then(r => { ultimoRegistro = { colecao: 'produtos', id: r.id, nome: dados.nome }; registrarVisitaAuto(lojaId); }).catch(erroDb);
             if (voltar) ir('l', voltar); else ir('h');
