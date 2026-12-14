@@ -17,7 +17,7 @@ document.addEventListener('error', (e) => {
         from "https://www.gstatic.com/firebasejs/10.14.1/firebase-messaging.js";
 
     /* ================= utilidades ================= */
-    const VERSAO_APP = 'v78';
+    const VERSAO_APP = 'v79';
     const elVersao = document.getElementById('versao-login'); if (elVersao) elVersao.textContent = VERSAO_APP;
     const API_BASE = 'https://promotor-ajudante.vercel.app';
     const SETORES = ['Bebidas', 'Doces', 'Higiene', 'Laticínios', 'Leites', 'Limpeza', 'Massas congeladas', 'Molhos', 'Pães', 'Salgadinhos', 'Temperos'];
@@ -474,26 +474,66 @@ document.addEventListener('error', (e) => {
         } catch (e) { erroDb(e); }
     }
     function pdvGrupoTempo(f) { const h = (Date.now() - f.criadoEm) / 3600000; return h <= 24 ? 'Últimas 24h' : h <= 72 ? '3 dias atrás' : h <= 120 ? '5 dias atrás' : 'Mais de 5 dias atrás'; }
+    let pdvSelModo = false;
+    const pdvSel = new Set();
+    function pdvSelSair() { pdvSelModo = false; pdvSel.clear(); pdvFotosLojaRender(); }
+    function pdvSelAlternar(id) { if (pdvSel.has(id)) pdvSel.delete(id); else pdvSel.add(id); if (!pdvSel.size) pdvSelModo = false; pdvFotosLojaRender(); }
+    function pdvFotosLojaRender() {
+        const box = $('#pdv-fotos-loja'); if (!box) return;
+        const fotos = pdvFotosCache.filter(f => f.lojaId === planoLoja);
+        if (!fotos.length) { box.innerHTML = '<p class="text-gray-500 text-[11px]">Nenhuma foto PDV salva nesta loja. Tire uma foto e ela fica aqui até apagar sozinha.</p>'; return; }
+        const barra = pdvSelModo ? `<div class="sticky top-0 z-10 flex items-center gap-2 bg-black/95 border border-amber-500/60 rounded-xl px-2 py-2 mb-2">
+            <button data-act="pdvSelSair" class="w-8 h-8 rounded-full bg-white/10 text-white font-black" aria-label="Cancelar seleção">✕</button>
+            <span class="text-white text-[11px] font-black uppercase flex-1">${pdvSel.size} selecionada${pdvSel.size > 1 ? 's' : ''}</span>
+            <button data-act="pdvSelTodas" class="px-2 py-2 rounded-lg bg-white/10 text-white text-[10px] font-black uppercase">Todas</button>
+            <button data-act="pdvSelSalvar" class="px-2 py-2 rounded-lg bg-amber-500 text-black text-[10px] font-black uppercase" aria-label="Salvar selecionadas na galeria">⬇ Salvar</button>
+            <button data-act="pdvSelEnviar" class="px-2 py-2 rounded-lg bg-green-600 text-white text-[10px] font-black uppercase" aria-label="Enviar selecionadas no WhatsApp">Enviar</button></div>`
+            : '<p class="text-gray-500 text-[10px] mb-1">Pressione uma foto para selecionar várias.</p>';
+        box.innerHTML = barra + ['Últimas 24h','3 dias atrás','5 dias atrás','Mais de 5 dias atrás'].map(g => {
+            const fs = fotos.filter(f => pdvGrupoTempo(f) === g); if (!fs.length) return '';
+            return `<div class="text-[9px] text-gray-500 font-black uppercase mt-4 mb-2">${g}</div><div class="grid grid-cols-2 gap-3">` + fs.map(f => { const sel = pdvSel.has(f.id); return `<div data-pdv-foto="${esc(f.id)}" class="relative card-app p-1 select-none ${sel ? 'outline outline-2 outline-green-500' : ''}" style="-webkit-touch-callout:none"><img src="${f.dataUrl}" class="w-full rounded-lg pointer-events-none" alt="Foto PDV" draggable="false">
+            ${pdvSelModo ? `<span class="absolute top-2 left-2 w-7 h-7 rounded-full ${sel ? 'bg-green-600 text-white' : 'bg-black/80 text-gray-400'} font-black flex items-center justify-center text-sm">${sel ? '✓' : ''}</span>` : ''}
+            <div class="text-[10px] px-1 py-1"><span class="text-red-400 font-bold">${pdvRestante(f.expiraEm)}</span></div>
+            <div class="flex gap-1"><button data-act="pdvFotoCompartilhar" data-id="${esc(f.id)}" class="flex-1 py-2 rounded-lg bg-green-600 text-white text-[10px] font-black uppercase">WhatsApp</button>
+            <button data-act="pdvFotoSalvar" data-id="${esc(f.id)}" class="flex-1 py-2 rounded-lg bg-amber-500 text-black text-[10px] font-black uppercase">⬇ Salvar</button></div>
+            <button data-act="pdvFotoExcluir" data-id="${esc(f.id)}" class="absolute top-2 right-2 w-7 h-7 rounded-full bg-black/80 text-red-500 font-black" aria-label="Excluir foto">✕</button></div>`; }).join('') + '</div>';
+        }).join('');
+        box.querySelectorAll('[data-pdv-foto]').forEach(card => {
+            let timer = null, disparou = false;
+            const limpar = () => { if (timer) { clearTimeout(timer); timer = null; } };
+            card.addEventListener('contextmenu', e => e.preventDefault());
+            card.addEventListener('pointerdown', e => { if (e.target.closest('button')) return; disparou = false; limpar();
+                timer = setTimeout(() => { disparou = true; if (!pdvSelModo) { pdvSelModo = true; pdvSel.add(card.dataset.pdvFoto); if (navigator.vibrate) navigator.vibrate(30); pdvFotosLojaRender(); } }, 500); });
+            ['pointerup','pointerleave','pointercancel'].forEach(ev => card.addEventListener(ev, limpar));
+            card.addEventListener('click', e => { if (e.target.closest('button')) return; if (disparou) { disparou = false; return; }
+                if (pdvSelModo) pdvSelAlternar(card.dataset.pdvFoto); });
+        });
+    }
     async function pdvFotosLojaCarregar() {
         const box = $('#pdv-fotos-loja'); if (!box) return;
-        try { const fotos = (await pdvCarregarFotos()).filter(f => f.lojaId === planoLoja);
-            if (!fotos.length) { box.innerHTML = '<p class="text-gray-500 text-[11px]">Nenhuma foto PDV salva nesta loja. Tire uma foto e ela fica aqui até apagar sozinha.</p>'; return; }
-            box.innerHTML = ['Últimas 24h','3 dias atrás','5 dias atrás','Mais de 5 dias atrás'].map(g => {
-                const fs = fotos.filter(f => pdvGrupoTempo(f) === g); if (!fs.length) return '';
-                return `<div class="text-[9px] text-gray-500 font-black uppercase mt-4 mb-2">${g}</div><div class="grid grid-cols-2 gap-3">` + fs.map(f => `<div class="relative card-app p-1"><img src="${f.dataUrl}" class="w-full rounded-lg" alt="Foto PDV">
-                <div class="text-[10px] px-1 py-1"><span class="text-red-400 font-bold">${pdvRestante(f.expiraEm)}</span></div>
-                <button data-act="pdvFotoCompartilhar" data-id="${esc(f.id)}" class="w-full py-2 rounded-lg bg-green-600 text-white text-[10px] font-black uppercase">Compartilhar WhatsApp</button>
-                <button data-act="pdvFotoExcluir" data-id="${esc(f.id)}" class="absolute top-2 right-2 w-7 h-7 rounded-full bg-black/80 text-red-500 font-black" aria-label="Excluir foto">✕</button></div>`).join('') + '</div>';
-            }).join('');
-        } catch (e) { erroDb(e); }
+        try { await pdvCarregarFotos(); pdvFotosLojaRender(); } catch (e) { erroDb(e); }
     }
+    async function pdvArquivoDeFoto(f) { const blob = await (await fetch(f.dataUrl)).blob(); return new File([blob], f.nomeArq || 'foto-pdv.jpg', { type: 'image/jpeg' }); }
     async function pdvFotoCompartilhar(id) {
-        try { const d = await getDoc(doc(db, 'users', uid, 'planogramas', id)); if (!d.exists()) return;
-            const blob = await (await fetch(d.data().dataUrl)).blob();
-            const arq = new File([blob], d.data().nomeArq || 'foto-pdv.jpg', { type: 'image/jpeg' });
+        try { const f = pdvFotosCache.find(x => x.id === id) || (await getDoc(doc(db, 'users', uid, 'planogramas', id))).data(); if (!f) return;
+            const arq = await pdvArquivoDeFoto(f);
             if (navigator.canShare && navigator.canShare({ files: [arq] })) await navigator.share({ files: [arq], title: 'Foto PDV' });
-            else aviso('Este aparelho não compartilha arquivo direto. Abra a foto e compartilhe pela galeria do app.', { soConfirmar: true });
+            else aviso('Este aparelho não compartilha arquivo direto. Use Salvar e compartilhe pela galeria.', { soConfirmar: true });
         } catch (e) { if (!e || e.name !== 'AbortError') erroDb(e); }
+    }
+    function pdvBaixarFoto(f) { const a = document.createElement('a'); a.href = f.dataUrl; a.download = f.nomeArq || 'foto-pdv.jpg'; document.body.appendChild(a); try { a.click(); } catch (e) {} setTimeout(() => a.remove(), 1000); }
+    function pdvFotoSalvar(id) { const f = pdvFotosCache.find(x => x.id === id); if (!f) return; pdvBaixarFoto(f); toast('Foto salva na galeria.'); }
+    async function pdvSelEnviar() {
+        const fs = pdvFotosCache.filter(f => pdvSel.has(f.id)); if (!fs.length) return;
+        try { const arqs = await Promise.all(fs.map(pdvArquivoDeFoto));
+            if (navigator.canShare && navigator.canShare({ files: arqs })) { await navigator.share({ files: arqs, title: 'Fotos PDV' }); pdvSelSair(); }
+            else aviso('Este aparelho não compartilha várias fotos direto. Use Salvar e compartilhe pela galeria.', { soConfirmar: true });
+        } catch (e) { if (!e || e.name !== 'AbortError') erroDb(e); }
+    }
+    async function pdvSelSalvar() {
+        const fs = pdvFotosCache.filter(f => pdvSel.has(f.id)); if (!fs.length) return;
+        for (const f of fs) { pdvBaixarFoto(f); await new Promise(r => setTimeout(r, 350)); }
+        toast(fs.length + ' foto(s) salva(s) na galeria.'); pdvSelSair();
     }
     async function pdvCompartilhar() {
         if (!pdv.blob) return;
@@ -4020,6 +4060,11 @@ ${(!l.endereco || enderecoEditando === l.id) ? `
         planogramaAbrir: () => planogramaAbrir(),
         pdvPrazo: (d) => { localStorage.setItem('pdv_prazo_horas', d.h); planogramaRender(); },
         pdvFotoCompartilhar: (d) => pdvFotoCompartilhar(d.id),
+        pdvFotoSalvar: (d) => pdvFotoSalvar(d.id),
+        pdvSelSair: () => pdvSelSair(),
+        pdvSelTodas: () => { pdvFotosCache.filter(f => f.lojaId === planoLoja).forEach(f => pdvSel.add(f.id)); pdvFotosLojaRender(); },
+        pdvSelEnviar: () => pdvSelEnviar(),
+        pdvSelSalvar: () => pdvSelSalvar(),
         pdvFotoExcluir: (d) => aviso('Excluir esta foto PDV agora?', { ok: () => deleteDoc(doc(db, 'users', uid, 'planogramas', d.id)).then(pdvFotosLojaCarregar).catch(erroDb) }),
         planogramaFechar: () => planogramaFechar(),
         planogramaVoltar: () => planogramaVoltar(),
