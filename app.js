@@ -17,7 +17,7 @@ document.addEventListener('error', (e) => {
         from "https://www.gstatic.com/firebasejs/10.14.1/firebase-messaging.js";
 
     /* ================= utilidades ================= */
-    const VERSAO_APP = 'v80';
+    const VERSAO_APP = 'v81';
     const elVersao = document.getElementById('versao-login'); if (elVersao) elVersao.textContent = VERSAO_APP;
     const API_BASE = 'https://promotor-ajudante.vercel.app';
     const SETORES = ['Bebidas', 'Doces', 'Higiene', 'Laticínios', 'Leites', 'Limpeza', 'Massas congeladas', 'Molhos', 'Pães', 'Salgadinhos', 'Temperos'];
@@ -2750,7 +2750,7 @@ document.addEventListener('error', (e) => {
                                     <span class="text-[8px] text-gray-500 font-bold uppercase">${rotuloLoja(a)}</span>
                                     <span class="${crit ? 'text-red-500' : 'text-amber-500'} font-bold text-[9px] uppercase ml-1">· ${a.semQtd ? 'SEM QTD' : esc(a.qtd) + ' UN'}</span>
                                 </div>
-                                <button data-act="resolver" data-id="${esc(a.id)}" class="p-1.5 bg-red-500/10 rounded-lg" aria-label="Remover (resolvido)"><i data-lucide="trash-2" class="w-3.5 h-3.5 text-red-500"></i></button>
+                                <button data-act="resolver" data-id="${esc(a.id)}" data-loja="${esc(a.lojaId)}" data-data="${esc(a.data)}" class="p-1.5 bg-red-500/10 rounded-lg" aria-label="Remover (resolvido)"><i data-lucide="trash-2" class="w-3.5 h-3.5 text-red-500"></i></button>
                             </div>`).join('')}
                         </div>
                     </div>`).join('')}
@@ -3865,9 +3865,10 @@ ${(!l.endereco || enderecoEditando === l.id) ? `
         desfazer: () => desfazerAgora(),
         fecharDesfazer: () => fecharDesfazer(),
         resolver: (d) => {
-            const p = produtos.find(x => x.id === d.id); if (!p) return;
+            // Apaga SÓ o registro da linha clicada (loja + data), nunca o produto inteiro nas outras lojas.
+            const p = produtos.find(x => x.id === d.id && (!d.loja || x.lojaId === d.loja) && (!d.data || x.data === d.data)); if (!p) return;
             const dados = { ...p }; delete dados.id;
-            deleteDoc(refProd(d.id)).then(() => avisoRemocao('Item removido.', () => setDoc(refProd(d.id), dados))).catch(erroDb);
+            deleteDoc(refProd(p.id)).then(() => avisoRemocao('Item removido.', () => setDoc(refProd(p.id), dados))).catch(erroDb);
         },
         remocaoDesfazer: () => remocaoDesfazerAgora(),
         salvarProd: () => {
@@ -5360,7 +5361,7 @@ ${(!l.endereco || enderecoEditando === l.id) ? `
             atualizar();
         }, erroDb));
         unsubs.push(onSnapshot(query(colProd(), orderBy('data')), { includeMetadataChanges: true }, (snap) => {
-            produtos = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+            produtos = snap.docs.map(d => ({ ...d.data(), id: d.id })); // id real do doc por último: campo id gravado não pode sobrescrever
             pendentes.produtos = snap.docs.filter(d => d.metadata.hasPendingWrites).length; atualizarFaixaConexao();
             prontoProd = true;
             atualizar();
@@ -5407,7 +5408,7 @@ ${(!l.endereco || enderecoEditando === l.id) ? `
         }));
         unsubs.push(onSnapshot(query(colVenc(), orderBy('dataRetirada')), { includeMetadataChanges: true }, (snap) => {
             vencErro = '';
-            vencidos = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+            vencidos = snap.docs.map(d => ({ ...d.data(), id: d.id }));
             pendentes.vencidos = snap.docs.filter(d => d.metadata.hasPendingWrites).length; atualizarFaixaConexao();
             limparVencidosAntigos();
             atualizar();
