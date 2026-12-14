@@ -17,7 +17,7 @@ document.addEventListener('error', (e) => {
         from "https://www.gstatic.com/firebasejs/10.14.1/firebase-messaging.js";
 
     /* ================= utilidades ================= */
-    const VERSAO_APP = 'v79';
+    const VERSAO_APP = 'v80';
     const elVersao = document.getElementById('versao-login'); if (elVersao) elVersao.textContent = VERSAO_APP;
     const API_BASE = 'https://promotor-ajudante.vercel.app';
     const SETORES = ['Bebidas', 'Doces', 'Higiene', 'Laticínios', 'Leites', 'Limpeza', 'Massas congeladas', 'Molhos', 'Pães', 'Salgadinhos', 'Temperos'];
@@ -385,9 +385,10 @@ document.addEventListener('error', (e) => {
         const ag = new Date();
         const stamp = isoLocal(ag) + ' ' + String(ag.getHours()).padStart(2, '0') + '-' + String(ag.getMinutes()).padStart(2, '0') + '-' + String(ag.getSeconds()).padStart(2, '0');
         pdv.nomeArq = `Promotor Ajudante - foto pdv - ${stamp}.jpg`;
-        const salvou = await pdvSalvarNuvem();          // nuvem do app, sem salvar na galeria
-        const bx2 = $('#pdv'); bx2.classList.add('hidden'); bx2.classList.remove('flex');
-        if (salvou) toast('Foto salva no card Foto PDV.');
+        // salvamento em segundo plano: a câmera fica aberta e já libera a próxima foto
+        pdvEnfileirar({ blob: pdv.blob, nomeArq: pdv.nomeArq, lojaId: pdvLoja ? pdvLoja.lojaId : '', lojaNome: pdvLoja ? pdvLoja.nome : '', prazoHoras: pdvPrazoHoras(), criadoEm: Date.now() });
+        $('#pdv-share').classList.remove('invisible');
+        if (navigator.vibrate) navigator.vibrate(30);
         if (pdvLoja) registrarVisitaAuto(pdvLoja.lojaId);
     }
     // Foto PDV sem login: sem loja, sem nome e sem registro de visita.
@@ -432,9 +433,37 @@ document.addEventListener('error', (e) => {
 
     const PDV_PRAZOS = [[24,'24h'],[48,'48h'],[72,'3 dias'],[120,'5 dias'],[168,'1 semana']];
     const pdvPrazoHoras = () => { const v = parseInt(localStorage.getItem('pdv_prazo_horas') || '48', 10); return PDV_PRAZOS.some(p => p[0] === v) ? v : 48; };
-    async function pdvSalvarNuvem() {
+    // fila de uploads da foto PDV: uma por vez, em segundo plano, sem travar a câmera
+    const pdvFila = []; let pdvEnviando = false, pdvSalvasLote = 0;
+    function pdvFilaIndicador() {
+        const el = document.getElementById('pdv-fila'); if (!el) return;
+        const falhas = pdvFila.filter(i => i.erro).length, pend = pdvFila.length - falhas;
+        if (!pdvFila.length) { el.classList.add('hidden'); return; }
+        el.classList.remove('hidden');
+        el.textContent = falhas ? `⚠ ${falhas} foto(s) não enviada(s) — toque para tentar de novo` : `⏳ Enviando ${pend} foto(s)… pode continuar fotografando`;
+        el.className = 'w-full max-w-sm text-center text-[11px] font-black uppercase rounded-xl px-3 py-2 ' + (falhas ? 'bg-red-950 text-red-400 border border-red-700' : 'bg-gray-900 text-amber-500 border border-amber-500/50');
+    }
+    function pdvEnfileirar(item) { pdvFila.push(item); pdvFilaIndicador(); pdvProcessarFila(); }
+    function pdvFilaTentarDeNovo() { pdvFila.forEach(i => { i.erro = false; }); pdvFilaIndicador(); pdvProcessarFila(); }
+    async function pdvProcessarFila() {
+        if (pdvEnviando) return; pdvEnviando = true;
         try {
-            const bmp = await createImageBitmap(pdv.blob);
+            let item;
+            while ((item = pdvFila.find(i => !i.erro))) {
+                const ok = await pdvSalvarNuvem(item);
+                if (ok) { pdvFila.splice(pdvFila.indexOf(item), 1); pdvSalvasLote++; }
+                else item.erro = true;   // foto fica guardada na fila, sem perder
+                pdvFilaIndicador();
+            }
+        } finally {
+            pdvEnviando = false; pdvFilaIndicador();
+            if (pdvSalvasLote && !pdvFila.some(i => !i.erro)) { toast(pdvSalvasLote > 1 ? pdvSalvasLote + ' fotos salvas no card Foto PDV.' : 'Foto salva no card Foto PDV.'); pdvSalvasLote = 0; }
+            if (pdvFila.some(i => i.erro) && $('#pdv').classList.contains('hidden')) aviso('Uma foto PDV não foi enviada. Ela ficou guardada no app — abra a câmera Foto PDV e toque no aviso vermelho para tentar de novo.', { soConfirmar: true });
+        }
+    }
+    async function pdvSalvarNuvem(item) {
+        try {
+            const bmp = await createImageBitmap(item.blob);
             // qualidade alta, reduzindo só o necessário para caber no documento da nuvem
             let dataUrl = '';
             for (const [lado, q] of [[1920,0.9],[1920,0.85],[1600,0.88],[1600,0.82],[1280,0.85]]) {
@@ -445,11 +474,11 @@ document.addEventListener('error', (e) => {
                 dataUrl = c.toDataURL('image/jpeg', q);
                 if (dataUrl.length < 900000) break;
             }
-            const agora = Date.now();
+            const agora = item.criadoEm || Date.now();
             // mesma coleção dos planogramas (já permitida nas regras), marcada como PDV
-            await addDoc(collection(db, 'users', uid, 'planogramas'), { tipo: 'pdv', lojaId: pdvLoja ? pdvLoja.lojaId : '', lojaNome: pdvLoja ? pdvLoja.nome : '', nomeArq: pdv.nomeArq, dataUrl, criadoEm: agora, expiraEm: agora + pdvPrazoHoras() * 3600000 });
+            await addDoc(collection(db, 'users', uid, 'planogramas'), { tipo: 'pdv', lojaId: item.lojaId, lojaNome: item.lojaNome, nomeArq: item.nomeArq, dataUrl, criadoEm: agora, expiraEm: agora + item.prazoHoras * 3600000 });
             return true;
-        } catch (e) { erroDb(e); return false; }
+        } catch (e) { console.error('upload foto PDV:', e); return false; }
     }
     async function pdvLimparExpiradas() {
         if (!uid) return;
@@ -3976,7 +4005,7 @@ ${(!l.endereco || enderecoEditando === l.id) ? `
         pdvCapturar: () => pdvCapturar(),
         pdvCompartilhar: () => pdvCompartilhar(),
         pdvSalvar: () => pdvSalvar(),
-        pdvFechar: () => pdvFechar(),
+        pdvFechar: () => pdvFechar(), pdvFilaTentarDeNovo: () => pdvFilaTentarDeNovo(),
         lerCodigo: () => lerCodigo(),
         scanFechar: () => { scanDestino = null; leitorFechar(); },
         lerCodigoBusca: () => { scanDestino = 'busca'; lerCodigo(); },
