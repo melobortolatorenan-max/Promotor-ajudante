@@ -17,7 +17,7 @@ document.addEventListener('error', (e) => {
         from "https://www.gstatic.com/firebasejs/10.14.1/firebase-messaging.js";
 
     /* ================= utilidades ================= */
-    const VERSAO_APP = 'v74';
+    const VERSAO_APP = 'v75';
     const elVersao = document.getElementById('versao-login'); if (elVersao) elVersao.textContent = VERSAO_APP;
     const API_BASE = 'https://promotor-ajudante.vercel.app';
     const SETORES = ['Bebidas', 'Doces', 'Higiene', 'Laticínios', 'Leites', 'Limpeza', 'Massas congeladas', 'Molhos', 'Pães', 'Salgadinhos', 'Temperos'];
@@ -606,7 +606,7 @@ document.addEventListener('error', (e) => {
             if (candidatas.length === 1) scanPendente.lojaId = candidatas[0].id;
         }
         if (view.tab === 'p' || view.tab === 'v') desenhar();
-        else ir('p', { preLoja: scanPendente.lojaId || '' });
+        else ir('p', { preLoja: scanPendente.lojaId || view.lojaId || '', origem: view.lojaId || view.origem || null, origemMarca: view.marcaId || view.origemMarca || null });
         setTimeout(aplicarScanPendente, 0);
         if (d.nome) aviso(`Produto reconhecido: <b>${esc(d.nome)}</b>. Escolha entrada ou vencido e informe a validade.`, { soConfirmar: true });
         else aviso(`Código ${esc(cod)} ainda não tem nome. Preencha o produto e salve.`, { soConfirmar: true });
@@ -620,6 +620,32 @@ document.addEventListener('error', (e) => {
         const pl = $('#pl');
         if (pl && s.lojaId && !pl.value) { pl.value = s.lojaId; if (typeof refreshCampoMarca === 'function') refreshCampoMarca(s.lojaId, ''); }
         aplicarMarcaPendente();
+        atualizarSugestoesData();
+    }
+    // Sugestões de data (opção 1 aprovada): chips só com a data, embaixo do vencimento,
+    // vindos do mesmo produto (código ou nome) já cadastrado em OUTRAS lojas. Aparece após a leitura do código.
+    function atualizarSugestoesData() {
+        const box = $('#sug-datas'); if (!box) return;
+        if (!scanPendente || !scanPendente.codigo) { box.innerHTML = ''; return; }
+        const cod = String(($('#pcod') && $('#pcod').value) || scanPendente.codigo || '').replace(/[^0-9A-Za-z]/g, '');
+        const nome = (($('#pn') && $('#pn').value.trim()) || scanPendente.nome || '');
+        const lojaAtual = ($('#pl') && $('#pl').value) || '';
+        const hoje = isoLocal(new Date());
+        const datas = new Set();
+        produtos.forEach(pr => {
+            if (!pr.data || pr.data < hoje) return;
+            if (lojaAtual && pr.lojaId === lojaAtual) return;
+            const mesmoCodigo = cod && pr.codigo === cod;
+            const mesmoNome = nome && norm(pr.nome) === norm(nome);
+            if (mesmoCodigo || mesmoNome) datas.add(pr.data);
+        });
+        const lista = [...datas].sort().slice(0, 8);
+        if (!lista.length) { box.innerHTML = ''; return; }
+        const escolhida = $('#pd') ? $('#pd').value : '';
+        box.innerHTML = `<div class="text-[9px] font-black text-amber-500 uppercase ml-2 mb-2">Sugestões de data:</div>
+            <div class="flex flex-wrap gap-2">${lista.map(d => `<button type="button" data-act="usarDataSugerida" data-data="${esc(d)}" class="flex items-center gap-2 px-4 py-2.5 rounded-full border ${d === escolhida ? 'bg-amber-500 border-amber-500 text-gray-950' : 'border-amber-500 text-amber-500'} text-[13px] font-black"><i data-lucide="calendar" class="w-4 h-4"></i>${fmt(d)}</button>`).join('')}</div>
+            <p class="text-[10px] text-gray-500 ml-2 mt-2">Toque numa data pra preencher</p>`;
+        (window.lucide && lucide.createIcons());
     }
     // Lê o que está digitado no formulário atual (para trocar entre entrada e vencido sem perder nada)
     function capturarFormCadastro() {
@@ -2866,6 +2892,7 @@ ${(!l.endereco || enderecoEditando === l.id) ? `
                     <div class="flex-[2]"><label class="text-[9px] font-black text-gray-500 uppercase ml-2" for="pd">Vencimento</label>
                     <input id="pd" type="date" class="input-custom" value="${esc(p.data)}"></div>
                 </div>
+                <div id="sug-datas"></div>
                 <button data-act="salvarProd" class="btn-amarelo mt-4">SALVAR PRODUTO</button>
                 <button data-act="voltarForm" class="w-full py-3 text-[10px] font-black text-gray-500 uppercase">CANCELAR</button>
             </div>`;
@@ -2948,6 +2975,7 @@ ${(!l.endereco || enderecoEditando === l.id) ? `
                     <div class="flex-[2]"><label class="text-[9px] font-black text-gray-500 uppercase ml-2" for="pd">Data de vencimento</label>
                     <input id="pd" type="date" class="input-custom" value="${esc(v.dataVenc)}"></div>
                 </div>
+                <div id="sug-datas"></div>
                 <p id="dica-estoque" class="text-[10px] text-gray-400 ml-2 leading-snug min-h-[1rem]">${e ? 'Editar um registro não altera o estoque dos produtos.' : ''}</p>
                 <input type="hidden" id="pdret" value="${e ? e.dataRetirada : isoLocal(new Date())}">
                 <p class="text-[10px] text-gray-500 ml-2">Data da retirada: <b class="text-amber-500">${e ? dataBR(e.dataRetirada) : dataBR(isoLocal(new Date())) + ' (hoje)'}</b></p>
@@ -3535,7 +3563,7 @@ ${(!l.endereco || enderecoEditando === l.id) ? `
         vozRota: () => vozRota(), exportarPdf: () => exportarPdf(), pdvLojaConfirmar: () => pdvLojaConfirmar(), pdvLojaCancelar: () => pdvLojaCancelar(), verSenha: () => { const i = document.getElementById('a-senha'); if (i) i.type = i.type === 'password' ? 'text' : 'password'; }, contaSub: (d) => { contaSub = d.sub || null; if (contaSub) sessionStorage.setItem('conta_sub', contaSub); else sessionStorage.removeItem('conta_sub'); desenhar(); },
         ajudaPagina: (d) => aviso(AJUDA_CONTA[d.p] || AJUDA_CONTA.menu, { titulo: 'Como funciona' }),
         novidades: () => aviso('<b>Novidades</b><br>• Benefícios da loja: veja os benefícios aprovados de cada loja e sugira novos (passam por avaliação de autenticidade).<br>• Vínculo inteligente de benefícios: ao cadastrar a loja, o app sugere lojas que já têm benefícios, aprende os jeitos de escrever o nome e reconhece pelo endereço.<br>• Aprovação da agência para sem visita, adiar e dias de visita.<br>• Relatório semanal e informativos para baixar.<br>• Configurações em grupos, com Bloco de notas e Códigos.<br>• Foto PDV: a visita só é registrada depois da foto.<br>• Caixas de aviso no estilo do app.', { titulo: 'Novidades' }), compactoAlternar: () => compactoAlternar(), semVisitaEscolha: (d) => semVisitaEscolha(d.id), semVisitaEscolhaFechar: () => semVisitaEscolhaFechar(), adiarAbrir: (d) => { semVisitaEscolhaFechar(); adiarAbrir(d.id); }, adiarEscolher: (d) => adiarEscolher(d.dia), adiarFechar: () => adiarFechar(), relatorioEnviarAgora: () => relatorioEnviarAgora(),
-        cadTipo: (d) => { const s = capturarFormCadastro(); scanPendente = s; marcaPendente = s.marcaNome || null; ir(d.tipo, { preLoja: s.lojaId || '' }); setTimeout(aplicarScanPendente, 0); },
+        cadTipo: (d) => { const s = capturarFormCadastro(); scanPendente = s; marcaPendente = s.marcaNome || null; ir(d.tipo, { preLoja: s.lojaId || '', origem: view.origem || null, origemMarca: view.origemMarca || null }); setTimeout(aplicarScanPendente, 0); },
         abrirRelVenc: () => ir('r'),
         voltarVenc: () => (view.venc || view.de === 'r') ? ir('r') : ir('h'),
         editVenc: (d) => ir('v', { venc: d.id, de: 'r' }),
@@ -3614,6 +3642,13 @@ ${(!l.endereco || enderecoEditando === l.id) ? `
                 ok: () => { const c = $('#rel-marca').value, per = $('#rel-periodo').value; relAcao = $('#rel-acao').value; relMotivo = $('#rel-motivo').value; if (per === 'datas') abrirCalendario(c); else imprimirVencidos(c, per); },
             });
         },
+        usarDataSugerida: (d) => {
+            const pd = $('#pd'); if (!pd || !d.data) return;
+            pd.value = d.data;
+            atualizarSugestoesData();
+            atualizarMotivoObrigatorio();
+            if (view.tab === 'v') atualizarDicaBaixa();
+        },
         pickSug: (d) => {
             $('#pn').value = d.nome;
             const box = $('#sug'); box.classList.add('hidden'); box.innerHTML = '';
@@ -3667,9 +3702,9 @@ ${(!l.endereco || enderecoEditando === l.id) ? `
                 chunkOps(ops).catch(erroDb);
             }});
         },
-        novoProd: (d) => ir('p', { preLoja: d.id, preMarca: d.marca || '', origem: (view.tab === 'l' && view.lojaId) ? view.lojaId : null, origemMarca: view.marcaId || null }),
+        novoProd: (d) => ir('p', { preLoja: d.id, preMarca: d.marca || '', origem: d.id, origemMarca: d.marca || view.marcaId || null }),
         editProd: (d) => { const p = produtos.find(x => x.id === d.id); if (p) ir('p', { prod: p.id, origem: p.lojaId, origemMarca: p.marcaId || '_sem' }); },
-        voltarForm: () => view.origem ? ir('l', { lojaId: view.origem, marcaId: view.origemMarca }) : ir('h'),
+        voltarForm: () => (view.origem || view.preLoja) ? ir('l', { lojaId: view.origem || view.preLoja, marcaId: view.origemMarca }) : ir('h'),
         delProd: (d) => aviso('REMOVER ITEM?', { ok: () => {
             const item = produtos.find(x => x.id === d.id);
             deleteDoc(refProd(d.id)).then(() => { if (item) mostrarDesfazer('Produto removido', () => setDoc(refProd(item.id), semId(item))); }).catch(erroDb);
@@ -3704,7 +3739,7 @@ ${(!l.endereco || enderecoEditando === l.id) ? `
             const dados = { nome: nome.slice(0, 120), qtd, semQtd, data, lojaId, marcaId, setor: setor || null, codigo: cod || null, fotoCodigo: fotoCod };
             if (fotoCod) fotoCodigoAtual = null;
             if (cod) registrarNomeCodigo(cod, { nome: dados.nome, setor: dados.setor, marcaNome });
-            const voltar = view.origem ? { lojaId: view.origem, marcaId: view.origemMarca } : null;
+            const voltar = (view.origem || view.preLoja) ? { lojaId: lojaId, marcaId: (lojaId === view.origem ? view.origemMarca : null) } : null;
             if (view.prod) { updateDoc(refProd(view.prod), dados).catch(erroDb); registrarVisitaAuto(lojaId); }
             else addDoc(colProd(), { ...dados, criadoEm: serverTimestamp() }).then(r => { ultimoRegistro = { colecao: 'produtos', id: r.id, nome: dados.nome }; registrarVisitaAuto(lojaId); }).catch(erroDb);
             if (voltar) ir('l', voltar); else ir('h');
@@ -3999,8 +4034,9 @@ ${(!l.endereco || enderecoEditando === l.id) ? `
             const lUnica = lojas.find(x => x.id === e.target.value);
             if (lUnica && (lUnica.marcas || []).length === 1) { const pm = $('#pm'); if (pm) pm.value = lUnica.marcas[0].id; }
             aplicarMarcaPendente();
+            atualizarSugestoesData();
         }
-        if (e.target.id === 'pd') atualizarMotivoObrigatorio();
+        if (e.target.id === 'pd') { atualizarMotivoObrigatorio(); atualizarSugestoesData(); }
         if (e.target.id === 'f-setor') { filtroSetor = e.target.value; desenhar(false); }
         if (e.target.id === 'l-endereco') { agendarSugestoes(e.target.value); checarCep(e.target.value); }
         // código digitado à mão: busca nome, marca e setor, como na leitura pela câmera
