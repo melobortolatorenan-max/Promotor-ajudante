@@ -91,6 +91,7 @@
 
         /* Relatório impresso (PDF): só o #print-area aparece ao imprimir */
         #print-area { display: none; }
+        @media (orientation: landscape) { #pdv-video { aspect-ratio: 4/3 !important; max-width: 42rem !important; } }
         @media print {
             @page { size: A4; margin: 14mm 14mm 16mm; }
             html, body { overflow: visible !important; height: auto !important; background: #fff !important; color: #111 !important; }
@@ -196,7 +197,7 @@ html.tema-claro #ajuda-global { background: #ffffff !important; color: #b45309 !
     <section id="tela-carregando" class="secao ativa items-center justify-center p-6 text-center" style="background:#000000">
         <img src="robo.png" class="mb-4 object-contain" style="width:224px;max-width:70vw;height:auto" alt="Robô Ajudante">
         <div id="carregando-txt" class="text-[10px] font-black uppercase tracking-widest text-gray-500">Carregando...</div>
-        <div class="text-[9px] text-gray-700 mt-3 font-bold">v82</div>
+        <div class="text-[9px] text-gray-700 mt-3 font-bold">v83</div>
     </section>
 
     <!-- CÓDIGOS DE BARRAS CADASTRADOS -->
