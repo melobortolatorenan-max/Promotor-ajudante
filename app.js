@@ -17,7 +17,7 @@ document.addEventListener('error', (e) => {
         from "https://www.gstatic.com/firebasejs/10.14.1/firebase-messaging.js";
 
     /* ================= utilidades ================= */
-    const VERSAO_APP = 'v77';
+    const VERSAO_APP = 'v78';
     const elVersao = document.getElementById('versao-login'); if (elVersao) elVersao.textContent = VERSAO_APP;
     const API_BASE = 'https://promotor-ajudante.vercel.app';
     const SETORES = ['Bebidas', 'Doces', 'Higiene', 'Laticínios', 'Leites', 'Limpeza', 'Massas congeladas', 'Molhos', 'Pães', 'Salgadinhos', 'Temperos'];
@@ -378,16 +378,16 @@ document.addEventListener('error', (e) => {
         const lojaDaFoto = pdvLoja ? lojas.find(x => x.id === pdvLoja.lojaId) : null;
         desenharMarca(ctx, W0, H0, nome, local, pdvLoja ? pdvLoja.nome : '', lojaDaFoto && lojaDaFoto.endereco ? lojaDaFoto.endereco : '');
         // foto reduzida para 1600 px no lado maior: envia mais rápido e ocupa menos espaço
-        const s = Math.min(1, 1600 / Math.max(c.width, c.height));
+        const s = Math.min(1, 1920 / Math.max(c.width, c.height));
         const c2 = document.createElement('canvas'); c2.width = Math.round(c.width * s); c2.height = Math.round(c.height * s);
         c2.getContext('2d').drawImage(c, 0, 0, c2.width, c2.height);
-        pdv.blob = await new Promise(r => c2.toBlob(r, 'image/jpeg', 0.85));
+        pdv.blob = await new Promise(r => c2.toBlob(r, 'image/jpeg', 0.92));
         const ag = new Date();
         const stamp = isoLocal(ag) + ' ' + String(ag.getHours()).padStart(2, '0') + '-' + String(ag.getMinutes()).padStart(2, '0') + '-' + String(ag.getSeconds()).padStart(2, '0');
         pdv.nomeArq = `Promotor Ajudante - foto pdv - ${stamp}.jpg`;
-        await pdvSalvarNuvem();                        // nuvem do app, sem salvar na galeria
+        const salvou = await pdvSalvarNuvem();          // nuvem do app, sem salvar na galeria
         const bx2 = $('#pdv'); bx2.classList.add('hidden'); bx2.classList.remove('flex');
-        toast('Foto salva.');
+        if (salvou) toast('Foto salva no card Foto PDV.');
         if (pdvLoja) registrarVisitaAuto(pdvLoja.lojaId);
     }
     // Foto PDV sem login: sem loja, sem nome e sem registro de visita.
@@ -435,25 +435,33 @@ document.addEventListener('error', (e) => {
     async function pdvSalvarNuvem() {
         try {
             const bmp = await createImageBitmap(pdv.blob);
-            const esc = Math.min(1, 1280 / Math.max(bmp.width, bmp.height));
-            const c = document.createElement('canvas'); c.width = Math.round(bmp.width * esc); c.height = Math.round(bmp.height * esc);
-            c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
-            const dataUrl = c.toDataURL('image/jpeg', 0.72);
+            // qualidade alta, reduzindo só o necessário para caber no documento da nuvem
+            let dataUrl = '';
+            for (const [lado, q] of [[1920,0.9],[1920,0.85],[1600,0.88],[1600,0.82],[1280,0.85]]) {
+                const esc = Math.min(1, lado / Math.max(bmp.width, bmp.height));
+                const c = document.createElement('canvas'); c.width = Math.round(bmp.width * esc); c.height = Math.round(bmp.height * esc);
+                const cx = c.getContext('2d'); cx.imageSmoothingEnabled = true; cx.imageSmoothingQuality = 'high';
+                cx.drawImage(bmp, 0, 0, c.width, c.height);
+                dataUrl = c.toDataURL('image/jpeg', q);
+                if (dataUrl.length < 900000) break;
+            }
             const agora = Date.now();
-            await addDoc(collection(db, 'users', uid, 'fotosPdv'), { lojaId: pdvLoja ? pdvLoja.lojaId : '', lojaNome: pdvLoja ? pdvLoja.nome : '', nomeArq: pdv.nomeArq, dataUrl, criadoEm: agora, expiraEm: agora + pdvPrazoHoras() * 3600000 });
-        } catch (e) { erroDb(e); }
+            // mesma coleção dos planogramas (já permitida nas regras), marcada como PDV
+            await addDoc(collection(db, 'users', uid, 'planogramas'), { tipo: 'pdv', lojaId: pdvLoja ? pdvLoja.lojaId : '', lojaNome: pdvLoja ? pdvLoja.nome : '', nomeArq: pdv.nomeArq, dataUrl, criadoEm: agora, expiraEm: agora + pdvPrazoHoras() * 3600000 });
+            return true;
+        } catch (e) { erroDb(e); return false; }
     }
     async function pdvLimparExpiradas() {
         if (!uid) return;
-        try { const snap = await getDocs(collection(db, 'users', uid, 'fotosPdv')); const ag = Date.now();
-            await Promise.all(snap.docs.filter(d => (d.data().expiraEm || 0) <= ag).map(d => deleteDoc(d.ref))); } catch (e) {}
+        try { const snap = await getDocs(collection(db, 'users', uid, 'planogramas')); const ag = Date.now();
+            await Promise.all(snap.docs.filter(d => d.data().tipo === 'pdv' && (d.data().expiraEm || 0) <= ag).map(d => deleteDoc(d.ref))); } catch (e) {}
     }
     function pdvRestante(expiraEm) { const ms = expiraEm - Date.now(); if (ms <= 0) return 'expirada'; const h = Math.floor(ms / 3600000), m = Math.floor(ms % 3600000 / 60000); return h >= 24 ? `apaga em ${Math.floor(h/24)}d ${h%24}h` : `apaga em ${h}h ${m}min`; }
     let pdvFotosCache = [];
     async function pdvCarregarFotos() {
         await pdvLimparExpiradas();
-        const snap = await getDocs(collection(db, 'users', uid, 'fotosPdv'));
-        pdvFotosCache = snap.docs.map(d => ({ id: d.id, ...d.data() })).filter(f => (f.expiraEm || 0) > Date.now()).sort((x, y) => y.criadoEm - x.criadoEm);
+        const snap = await getDocs(collection(db, 'users', uid, 'planogramas'));
+        pdvFotosCache = snap.docs.map(d => ({ id: d.id, ...d.data() })).filter(f => f.tipo === 'pdv' && (f.expiraEm || 0) > Date.now()).sort((x, y) => y.criadoEm - x.criadoEm);
         return pdvFotosCache;
     }
     async function pdvPastasCarregar() {
@@ -480,7 +488,7 @@ document.addEventListener('error', (e) => {
         } catch (e) { erroDb(e); }
     }
     async function pdvFotoCompartilhar(id) {
-        try { const d = await getDoc(doc(db, 'users', uid, 'fotosPdv', id)); if (!d.exists()) return;
+        try { const d = await getDoc(doc(db, 'users', uid, 'planogramas', id)); if (!d.exists()) return;
             const blob = await (await fetch(d.data().dataUrl)).blob();
             const arq = new File([blob], d.data().nomeArq || 'foto-pdv.jpg', { type: 'image/jpeg' });
             if (navigator.canShare && navigator.canShare({ files: [arq] })) await navigator.share({ files: [arq], title: 'Foto PDV' });
@@ -1378,8 +1386,9 @@ document.addEventListener('error', (e) => {
         if (!box) return;
         try {
             const snap = await getDocs(query(collection(db, 'users', uid, 'planogramas'), where('lojaId', '==', planoLoja)));
-            box.innerHTML = snap.docs.length
-                ? snap.docs.map(d => `<div class="relative card-app p-1"><img src="${d.data().dataUrl}" data-act="planogramaVer" data-id="${esc(d.id)}" class="w-full rounded-lg cursor-pointer" alt="Planograma">
+            const docsPlano = snap.docs.filter(d => d.data().tipo !== 'pdv');
+            box.innerHTML = docsPlano.length
+                ? docsPlano.map(d => `<div class="relative card-app p-1"><img src="${d.data().dataUrl}" data-act="planogramaVer" data-id="${esc(d.id)}" class="w-full rounded-lg cursor-pointer" alt="Planograma">
                     <button data-act="planogramaExcluir" data-id="${esc(d.id)}" class="absolute top-2 right-2 w-7 h-7 rounded-full bg-black/80 text-red-500 font-black" aria-label="Excluir foto">✕</button></div>`).join('')
                 : '<p class="col-span-2">Nenhuma foto de planograma ainda. Toque em Foto para cadastrar.</p>';
         } catch (e) { erroDb(e); }
@@ -3284,7 +3293,7 @@ ${(!l.endereco || enderecoEditando === l.id) ? `
         const l = lojas.find(x => x.id === planoRelLojaId);
         if (!l || !uid) return;
         const snap = await getDocs(query(collection(db, 'users', uid, 'planogramas'), where('lojaId', '==', l.id)));
-        const fotos = snap.docs.map(d => ({ id: d.id, ...d.data() }))
+        const fotos = snap.docs.map(d => ({ id: d.id, ...d.data() })).filter(f => f.tipo !== 'pdv')
             .sort((x, y) => ((y.criadoEm && y.criadoEm.toMillis) ? y.criadoEm.toMillis() : 0) - ((x.criadoEm && x.criadoEm.toMillis) ? x.criadoEm.toMillis() : 0));
         const marcas = (l.marcas || []).map(m => m.nome).join(', ') || 'Sem marca';
         const dataDe = (f) => (f.criadoEm && f.criadoEm.toDate) ? dataBR(isoLocal(f.criadoEm.toDate())) : '';
@@ -3421,7 +3430,7 @@ ${(!l.endereco || enderecoEditando === l.id) ? `
             ${htmlAcaoCard('Dados', 'Exportar planilha', 'Produtos e vencidos em CSV', 'exportarDados')}
             ${htmlAcaoCard('Dados', 'Exportar só vencendo', 'Produtos que vencem em 7 dias em CSV', 'exportarVencendo')}
             ${htmlAcaoCard('Relatório', 'Relatório em PDF', 'Vencidos do mês para imprimir ou salvar', 'exportarPdf')}
-            ${htmlAcaoCard('Lojas', 'Foto PDV', lojas.length + ' lojas', 'planogramaAbrir')}`;
+`;
         if (contaSub === 'sup') return `${voltar}
             <h2 class="text-amber-500 font-black italic uppercase text-lg mb-3">Superiores e relatório</h2>
             ${superiores.length ? superiores.map(s => `<div class="card-app p-4 mb-3"><div class="text-white font-black italic uppercase text-sm truncate">${esc(s.nome || s.email || 'Superior')}</div><div class="text-gray-400 text-xs truncate">${esc(s.email || '')}</div></div>`).join('') : '<p class="text-gray-500 text-sm mb-3">Nenhum superior cadastrado.</p>'}
@@ -3433,6 +3442,7 @@ ${(!l.endereco || enderecoEditando === l.id) ? `
             <button data-act="notasAbrir" class="card-app p-4 mb-3 w-full text-left block"><div class="text-[9px] text-gray-500 font-black uppercase mb-1">Bloco de notas</div><p class="text-[12px] text-gray-300">Anote suas ideias. Ficam salvas por 12 horas.</p></button>
             ${menu('conta', 'Minha conta', 'Nome, plano e resumo do dia')}
             ${htmlAcaoCard('Rota', 'Rota do dia', 'Lojas atendidas e as que faltam hoje', 'rotaPopup')}
+            ${htmlAcaoCard('Lojas', 'Foto PDV', lojas.length + ' lojas · fotos salvas na nuvem', 'planogramaAbrir')}
             ${menu('info', 'Relatórios', 'Vencidos, dia, semana, mês e planograma')}
             ${menu('pref', 'Preferências', 'Texto, notificações, avaliação e ajuda')}
             <button data-act="novidades" class="card-app w-full p-4 mb-3 flex items-center justify-between text-left"><div><div class="text-white font-black italic uppercase text-sm">Novidades</div><div class="text-gray-500 text-[11px] mt-1">Veja as últimas atualizações do app</div></div><i data-lucide="chevron-right" class="w-5 h-5 text-amber-500"></i></button>
@@ -3488,7 +3498,6 @@ ${(!l.endereco || enderecoEditando === l.id) ? `
             ${htmlAcaoCard('Dados', 'Exportar planilha', 'Produtos e vencidos em CSV', 'exportarDados')}
             ${htmlAcaoCard('Dados', 'Exportar só vencendo', 'Produtos que vencem em 7 dias em CSV', 'exportarVencendo')}
             ${htmlAcaoCard('Relatório', 'Relatório em PDF', 'Vencidos do mês para imprimir ou salvar', 'exportarPdf')}
-            ${htmlAcaoCard('Lojas', 'Foto PDV', lojas.length + ' lojas', 'planogramaAbrir')}
             ${htmlAcaoCard('Resumo', 'Resumo do dia', 'Retiradas e cadastros por dia', 'resumoAbrir')}
             ${htmlConvites()}
             ${htmlAcaoCard('Rota', 'Rota do dia', 'Ordem das lojas de hoje, pela distância', 'abrirRota')}
@@ -4011,7 +4020,7 @@ ${(!l.endereco || enderecoEditando === l.id) ? `
         planogramaAbrir: () => planogramaAbrir(),
         pdvPrazo: (d) => { localStorage.setItem('pdv_prazo_horas', d.h); planogramaRender(); },
         pdvFotoCompartilhar: (d) => pdvFotoCompartilhar(d.id),
-        pdvFotoExcluir: (d) => aviso('Excluir esta foto PDV agora?', { ok: () => deleteDoc(doc(db, 'users', uid, 'fotosPdv', d.id)).then(pdvFotosLojaCarregar).catch(erroDb) }),
+        pdvFotoExcluir: (d) => aviso('Excluir esta foto PDV agora?', { ok: () => deleteDoc(doc(db, 'users', uid, 'planogramas', d.id)).then(pdvFotosLojaCarregar).catch(erroDb) }),
         planogramaFechar: () => planogramaFechar(),
         planogramaVoltar: () => planogramaVoltar(),
         planogramaLoja: (d) => { planoLoja = d.id; planogramaRender(); },
