@@ -109,7 +109,7 @@ onAuthStateChanged(auth, async (user) => {
   mostrar('Carregando as lojas de hoje...');
   try {
     const snap = await getDocs(collection(db, 'users', user.uid, 'lojas'));
-    const hoje = snap.docs.map(d => ({ id: d.id, ...d.data() })).filter(l => diasDaLoja(l).includes(DIA));
+    const hoje = snap.docs.map(d => ({ ...d.data(), id: d.id })).filter(l => diasDaLoja(l).includes(DIA));
     if (!hoje.length) {
       mostrar(`<p class="text-gray-300">Nenhuma loja de atendimento marcada para ${NOMES[DIA]}.</p><p class="text-xs text-gray-500 mt-2">Marque os dias de visita de cada loja no app.</p>`);
       return;

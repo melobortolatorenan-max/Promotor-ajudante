@@ -50,7 +50,7 @@ function corpoHtml(promotor, porLoja, visitasPorLoja) {
     if (dados.relatorioEnviadoEm === hoje) continue;
 
     const base = db.collection('users').doc(u.id);
-    const sups = (await base.collection('superiores').get()).docs.map(d => ({ id: d.id, ...d.data() }));
+    const sups = (await base.collection('superiores').get()).docs.map(d => ({ ...d.data(), id: d.id }));
     if (!sups.length) continue;
     const vencs = (await base.collection('vencidos').get()).docs.map(d => d.data())
       .filter(v => v.dataRetirada >= inicio && v.dataRetirada <= hoje);

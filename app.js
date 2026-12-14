@@ -17,7 +17,7 @@ document.addEventListener('error', (e) => {
         from "https://www.gstatic.com/firebasejs/10.14.1/firebase-messaging.js";
 
     /* ================= utilidades ================= */
-    const VERSAO_APP = 'v81';
+    const VERSAO_APP = 'v82';
     const elVersao = document.getElementById('versao-login'); if (elVersao) elVersao.textContent = VERSAO_APP;
     const API_BASE = 'https://promotor-ajudante.vercel.app';
     const SETORES = ['Bebidas', 'Doces', 'Higiene', 'Laticínios', 'Leites', 'Limpeza', 'Massas congeladas', 'Molhos', 'Pães', 'Salgadinhos', 'Temperos'];
@@ -341,7 +341,21 @@ document.addEventListener('error', (e) => {
         const v = $('#pdv-video'); if (v) v.srcObject = null;
         const box = $('#pdv'); box.classList.add('hidden'); box.classList.remove('flex');
     }
+    // Correção de rotação da câmera no app: o quadro do vídeo pode vir deitado
+    // (sensor na horizontal) mesmo com o aparelho em outra posição. Se o formato
+    // do quadro não combina com a posição da tela no clique, gira 90° para a
+    // foto sair em pé (paisagem continua paisagem, retrato continua retrato).
+    function pdvCorrecaoRotacao(vw, vh, anguloTela) {
+        const telaPaisagem = anguloTela === 90 || anguloTela === 270;
+        const quadroPaisagem = vw > vh;
+        if (telaPaisagem === quadroPaisagem) return 0;
+        return (anguloTela === 0 || anguloTela === 270) ? 90 : -90;
+    }
     async function pdvCapturar(externa) {
+        // posição do aparelho no instante do clique, antes de qualquer espera
+        const anguloTela = (screen.orientation && typeof screen.orientation.angle === 'number')
+            ? screen.orientation.angle
+            : (window.innerWidth > window.innerHeight ? 90 : 0);
         if (!userInfo) return pdvCapturarPublica(externa);
         const imgExt = (typeof ImageBitmap !== 'undefined' && externa instanceof ImageBitmap) ? externa : null;
         if (!pdvLojaValida()) { pdvListaLojas(null); return; }   // janela de 30 min terminou: pergunta a loja de novo
@@ -350,31 +364,28 @@ document.addEventListener('error', (e) => {
         if (!nome) return aviso('Informe seu nome para aparecer na foto.', { soConfirmar: true });
         const v = $('#pdv-video');
         if (!imgExt && !v.videoWidth) return;
+        // congela o quadro do clique antes de esperar a localização: se o
+        // usuário virar o aparelho durante a espera, a foto não gira junto
+        let quadro = imgExt;
+        if (!quadro && 'createImageBitmap' in window) {
+            try { quadro = await createImageBitmap(v); } catch (e) { quadro = null; }
+        }
         const local = await obterLocalizacao();
-        // foto em tamanho cheio do sensor (quando o navegador permite); senão, usa o quadro do vídeo
-        let fonte = imgExt || v, FW = imgExt ? imgExt.width : v.videoWidth, FH = imgExt ? imgExt.height : v.videoHeight;
-        try {
-            const track = pdv.stream && pdv.stream.getVideoTracks()[0];
-            // desligado: a imagem bruta do sensor sai deitada; usa o quadro da câmera, que já aparece em pé
-            if (false && track && 'ImageCapture' in window) {
-                const bmp = await createImageBitmap(await new ImageCapture(track).takePhoto());
-                fonte = bmp; FW = bmp.width; FH = bmp.height;
-            }
-        } catch (e) { console.warn('ImageCapture indisponível, usando o quadro do vídeo:', e); }
-        // a saída é sempre em pé: se o quadro vier na horizontal, gira para ficar vertical
+        let fonte = quadro || v, FW = quadro ? quadro.width : v.videoWidth, FH = quadro ? quadro.height : v.videoHeight;
+        // foto externa (câmera nativa) já vem corrigida pelo EXIF; a do app,
+        // corrige pela posição da tela registrada no clique
         const vw = FW, vh = FH;
-        const girar = false;   // o quadro do vídeo já vem na posição certa
-        const W0 = girar ? vh : vw, H0 = girar ? vw : vh;
+        const correcao = imgExt ? 0 : pdvCorrecaoRotacao(vw, vh, anguloTela);
+        const W0 = correcao ? vh : vw, H0 = correcao ? vw : vh;
         const c = $('#pdv-canvas'); c.width = W0; c.height = H0;
         const ctx = c.getContext('2d');
         ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
         ctx.save();
-        if (girar) {
-            // sensor deitado + celular em pé: sempre gira no sentido horário (independe da posição informada pelo aparelho)
-            ctx.translate(W0, 0); ctx.rotate(Math.PI / 2);
-        }
+        if (correcao === 90) { ctx.translate(W0, 0); ctx.rotate(Math.PI / 2); }
+        else if (correcao === -90) { ctx.translate(0, H0); ctx.rotate(-Math.PI / 2); }
         ctx.drawImage(fonte, 0, 0, vw, vh);
         ctx.restore();
+        if (quadro && !imgExt && quadro.close) quadro.close();
         const lojaDaFoto = pdvLoja ? lojas.find(x => x.id === pdvLoja.lojaId) : null;
         desenharMarca(ctx, W0, H0, nome, local, pdvLoja ? pdvLoja.nome : '', lojaDaFoto && lojaDaFoto.endereco ? lojaDaFoto.endereco : '');
         // foto reduzida para 1600 px no lado maior: envia mais rápido e ocupa menos espaço
@@ -490,7 +501,7 @@ document.addEventListener('error', (e) => {
     async function pdvCarregarFotos() {
         await pdvLimparExpiradas();
         const snap = await getDocs(collection(db, 'users', uid, 'planogramas'));
-        pdvFotosCache = snap.docs.map(d => ({ id: d.id, ...d.data() })).filter(f => f.tipo === 'pdv' && (f.expiraEm || 0) > Date.now()).sort((x, y) => y.criadoEm - x.criadoEm);
+        pdvFotosCache = snap.docs.map(d => ({ ...d.data(), id: d.id })).filter(f => f.tipo === 'pdv' && (f.expiraEm || 0) > Date.now()).sort((x, y) => y.criadoEm - x.criadoEm);
         return pdvFotosCache;
     }
     async function pdvPastasCarregar() {
@@ -3362,7 +3373,7 @@ ${(!l.endereco || enderecoEditando === l.id) ? `
         const l = lojas.find(x => x.id === planoRelLojaId);
         if (!l || !uid) return;
         const snap = await getDocs(query(collection(db, 'users', uid, 'planogramas'), where('lojaId', '==', l.id)));
-        const fotos = snap.docs.map(d => ({ id: d.id, ...d.data() })).filter(f => f.tipo !== 'pdv')
+        const fotos = snap.docs.map(d => ({ ...d.data(), id: d.id })).filter(f => f.tipo !== 'pdv')
             .sort((x, y) => ((y.criadoEm && y.criadoEm.toMillis) ? y.criadoEm.toMillis() : 0) - ((x.criadoEm && x.criadoEm.toMillis) ? x.criadoEm.toMillis() : 0));
         const marcas = (l.marcas || []).map(m => m.nome).join(', ') || 'Sem marca';
         const dataDe = (f) => (f.criadoEm && f.criadoEm.toDate) ? dataBR(isoLocal(f.criadoEm.toDate())) : '';
@@ -4446,7 +4457,7 @@ ${(!l.endereco || enderecoEditando === l.id) ? `
         const limite = new Promise(res => setTimeout(() => res(null), 4000));   // nunca trava o cadastro
         const snap = await Promise.race([busca, limite]);
         if (!snap) return benCacheLojas || [];
-        benCacheLojas = snap.docs.map(d => ({ chave: d.id, ...d.data() })).slice(0, 300);
+        benCacheLojas = snap.docs.map(d => ({ ...d.data(), chave: d.id })).slice(0, 300);
         benCacheLojasEm = Date.now();
         return benCacheLojas;
     }
@@ -4501,7 +4512,7 @@ ${(!l.endereco || enderecoEditando === l.id) ? `
         const limite = new Promise(res => setTimeout(() => res(null), 4000));
         const snap = await Promise.race([busca, limite]);
         if (!snap) return [];
-        return snap.docs.map(d => ({ chave: d.id, ...d.data() })).filter(c => benParecidaComApelidos(c, nome));
+        return snap.docs.map(d => ({ ...d.data(), chave: d.id })).filter(c => benParecidaComApelidos(c, nome));
     }
     // aprende a forma escrita como apelido da loja (só após confirmação/escolha do usuário)
     function benAprenderApelido(c, nomeEscrito) {
@@ -4576,11 +4587,11 @@ ${(!l.endereco || enderecoEditando === l.id) ? `
         benPararListeners();
         if (!db || !uid) return;
         benUnsubs.push(onSnapshot(query(collection(db, 'beneficiosCategorias'), where('status', '==', 'aprovado')), (snap) => {
-            benCategoriasAprovadas = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+            benCategoriasAprovadas = snap.docs.map(d => ({ ...d.data(), id: d.id }));
             if (benEstado) benRender();
         }, (e) => console.warn('beneficiosCategorias:', e)));
         benUnsubs.push(onSnapshot(query(collection(db, 'notificacoesBeneficios'), where('uid', '==', uid), where('vista', '==', false)), (snap) => {
-            benTarjas = snap.docs.map(d => ({ id: d.id, ...d.data() }))
+            benTarjas = snap.docs.map(d => ({ ...d.data(), id: d.id }))
                 .sort((a, b) => ((a.criadoEm && a.criadoEm.toMillis) ? a.criadoEm.toMillis() : 0) - ((b.criadoEm && b.criadoEm.toMillis) ? b.criadoEm.toMillis() : 0));
             benMostrarTarja();
         }, (e) => console.warn('notificacoesBeneficios:', e)));
@@ -4645,9 +4656,9 @@ ${(!l.endereco || enderecoEditando === l.id) ? `
                 getDocs(query(collection(db, 'beneficiosItens'), where('chaveLoja', '==', st.chave), where('status', '==', 'aprovado'))),
                 getDocs(query(collection(db, 'beneficiosItens'), where('autorUid', '==', uid), where('chaveLoja', '==', st.chave), where('status', '==', 'pendente'))),
             ]);
-            st.itens = snapAprovados.docs.map(d => ({ id: d.id, ...d.data() }))
+            st.itens = snapAprovados.docs.map(d => ({ ...d.data(), id: d.id }))
                 .sort((a, b) => String(a.categoria || '').localeCompare(String(b.categoria || '')));
-            st.minhasPendentes = snapMinhas.docs.map(d => ({ id: d.id, ...d.data() }));
+            st.minhasPendentes = snapMinhas.docs.map(d => ({ ...d.data(), id: d.id }));
             st.erro = '';
             // sem vínculo e sem benefícios nesta chave: procura loja parecida já com benefícios aprovados
             if (!st.vinculada && !st.itens.length && l) {
@@ -4868,8 +4879,8 @@ ${(!l.endereco || enderecoEditando === l.id) ? `
                 getDocs(query(collection(db, 'beneficiosCategorias'), where('status', '==', 'pendente'))),
             ]);
             const porData = (a, b) => ((a.criadoEm && a.criadoEm.toMillis) ? a.criadoEm.toMillis() : 0) - ((b.criadoEm && b.criadoEm.toMillis) ? b.criadoEm.toMillis() : 0);
-            st.itens = snapItens.docs.map(d => ({ id: d.id, ...d.data() })).sort(porData);
-            st.categorias = snapCats.docs.map(d => ({ id: d.id, ...d.data() })).sort(porData);
+            st.itens = snapItens.docs.map(d => ({ ...d.data(), id: d.id })).sort(porData);
+            st.categorias = snapCats.docs.map(d => ({ ...d.data(), id: d.id })).sort(porData);
             st.erro = '';
         } catch (e) {
             console.warn('benAdmin:', e);
@@ -5356,7 +5367,7 @@ ${(!l.endereco || enderecoEditando === l.id) ? `
         setDoc(doc(db, 'users', uid), { nome: user.displayName || '', email: user.email || '' }, { merge: true }).catch(() => {});
         prontoProd = false;
         unsubs.push(onSnapshot(query(colLojas(), orderBy('ordem')), { includeMetadataChanges: true }, (snap) => {
-            lojas = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+            lojas = snap.docs.map(d => ({ ...d.data(), id: d.id }));
             pendentes.lojas = snap.docs.filter(d => d.metadata.hasPendingWrites).length; atualizarFaixaConexao();
             atualizar();
         }, erroDb));
@@ -5380,7 +5391,7 @@ ${(!l.endereco || enderecoEditando === l.id) ? `
         }, (e) => { console.warn('perfil:', e); aplicarAcesso(); }));
         vencErro = '';
         unsubs.push(onSnapshot(query(collection(db, 'users', uid, 'visitas'), where('data', '>=', isoLocal(new Date(Date.now() - 90 * 86400000)))), (snap) => {
-            visitas = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+            visitas = snap.docs.map(d => ({ ...d.data(), id: d.id }));
             verificarRotaConcluida();
             if (view.tab === 'l' || view.tab === 'c' || view.tab === 'h') desenhar(false);
         }));
@@ -5389,20 +5400,20 @@ ${(!l.endereco || enderecoEditando === l.id) ? `
         const hbPresenca = setInterval(baterPresenca, 3 * 60 * 1000);
         unsubs.push(() => clearInterval(hbPresenca));
         unsubs.push(onSnapshot(query(collection(db, 'solicitacoes'), where('promotorUid', '==', uid)), (snap) => {
-            solicitacoes = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+            solicitacoes = snap.docs.map(d => ({ ...d.data(), id: d.id }));
             aplicarSolicitacoes();
             if (view.tab === 'l' || view.tab === 'c') desenhar(false);
         }, (e) => console.warn('solicitacoes:', e)));
         if (userInfo && userInfo.email) {
             unsubs.push(onSnapshot(collection(db, 'convites', userInfo.email.toLowerCase(), 'pedidos'), (snap) => {
-                convitesRecebidos = snap.docs.map(d => ({ agenciaUid: d.id, ...d.data() }));
+                convitesRecebidos = snap.docs.map(d => ({ ...d.data(), agenciaUid: d.id }));
                 if (view.tab === 'h' || view.tab === 'c') desenhar(false);
             }));
         }
         carregarConviteLink();
         benIniciarListeners();
         unsubs.push(onSnapshot(collection(db, 'users', uid, 'superiores'), (snap) => {
-            superiores = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+            superiores = snap.docs.map(d => ({ ...d.data(), id: d.id }));
             if (!$('#superiores').classList.contains('hidden')) superioresRender();
             if (view.tab === 'c') desenhar(false);
         }));
