@@ -17,7 +17,7 @@ document.addEventListener('error', (e) => {
         from "https://www.gstatic.com/firebasejs/10.14.1/firebase-messaging.js";
 
     /* ================= utilidades ================= */
-    const VERSAO_APP = 'v73';
+    const VERSAO_APP = 'v74';
     const elVersao = document.getElementById('versao-login'); if (elVersao) elVersao.textContent = VERSAO_APP;
     const API_BASE = 'https://promotor-ajudante.vercel.app';
     const SETORES = ['Bebidas', 'Doces', 'Higiene', 'Laticínios', 'Leites', 'Limpeza', 'Massas congeladas', 'Molhos', 'Pães', 'Salgadinhos', 'Temperos'];
@@ -2077,12 +2077,13 @@ document.addEventListener('error', (e) => {
         if (tab === 'c') setTimeout(carregarRecibos, 80);
         view = { tab, lojaId: null, marcaId: null, prod: null, preLoja: null, preMarca: '', origem: null, origemMarca: null, busca: '', ...extra };
         desenhar(true);
-        if (tab !== 'p' && tab !== 'c' && tab !== 'v' && tab !== 'cap' && tab !== 'convite') setTimeout(verificarVencidos, 300);
+        setTimeout(verificarVencidos, 300);
     }
 
     // Redesenha após mudanças vindas do banco, sem atrapalhar formulários abertos
     function atualizar() {
         if (!uid) return;
+        verificarVencidos();
         if (view.tab === 'p' || view.tab === 'c' || view.tab === 'v' || view.tab === 'cap' || view.tab === 'convite') return;
         if (document.activeElement && document.activeElement.id === 'busca') { atualizarBusca(); return; }
         desenhar(false);
@@ -4977,15 +4978,61 @@ ${(!l.endereco || enderecoEditando === l.id) ? `
     }
 
     /* ================= vencidos ================= */
+    // Tarja vermelha no topo (estilo aviso de atualização), sem travar a tela com popup.
+    let tarjaVencExpandida = false;
+    const removendoVenc = new Set();
     function verificarVencidos() {
-        if (!uid || !prontoProd || modal.style.display === 'flex' || view.tab === 'p' || view.tab === 'v' || view.tab === 'cap') return;
-        const p = produtos.find(x => diasAte(x.data) < 0 && !ignorados.has(x.id));
-        if (!p) return;
-        const proximo = () => setTimeout(verificarVencidos, 400);
-        aviso(`<b>${esc(p.nome)}</b> - ${rotuloLoja(p)}<br><br>Este produto já passou da data de vencimento! Deseja remover?`, {
-            titulo: 'JÁ VENCEU!',
-            ok: () => { deleteDoc(refProd(p.id)).catch(erroDb); proximo(); },
-            cancel: () => { ignorados.add(p.id); sessionStorage.setItem('ign_venc', JSON.stringify([...ignorados])); proximo(); },
+        const tarja = $('#tarja-vencidos'); if (!tarja) return;
+        const esconder = () => { tarja.className = 'hidden'; tarja.innerHTML = ''; };
+        if (!uid || !prontoProd || view.tab === 'p' || view.tab === 'v' || view.tab === 'cap') return esconder();
+        const lista = produtos.filter(x => diasAte(x.data) < 0 && !ignorados.has(x.id) && !removendoVenc.has(x.id));
+        if (!lista.length) { tarjaVencExpandida = false; return esconder(); }
+        const btnBase = 'px-4 py-1.5 rounded-full text-[11px] font-black uppercase whitespace-nowrap';
+        const btnAgoraNao = `<button data-tarja-venc="agora-nao" class="${btnBase} border-2 border-white text-white">Agora não</button>`;
+        let titulo, texto, acao;
+        if (lista.length === 1) {
+            const p = lista[0];
+            titulo = '⚠ JÁ VENCEU!';
+            texto = `<b>${esc(p.nome)}</b> — ${rotuloLoja(p)}<br>Este produto já passou da data de vencimento. Deseja remover?`;
+            acao = `<button data-tarja-venc="remover" data-id="${esc(p.id)}" class="${btnBase} bg-white text-red-700">Remover</button>`;
+        } else {
+            titulo = `⚠ ${lista.length} PRODUTOS VENCIDOS`;
+            texto = `<b>${esc(lista[0].nome)}</b> e mais ${lista.length - 1} ${plural(lista.length - 1, 'item', 'itens')} já ${plural(lista.length - 1, 'passou', 'passaram')} da data de vencimento.`;
+            acao = `<button data-tarja-venc="ver" class="${btnBase} bg-white text-red-700">${tarjaVencExpandida ? 'Fechar' : 'Ver ›'}</button>`;
+        }
+        const itens = (lista.length > 1 && tarjaVencExpandida)
+            ? `<div class="px-4 py-3 space-y-2 bg-gray-950">` + lista.map(p => `
+                <div class="flex items-center justify-between gap-3 rounded-2xl border-2 border-red-700 bg-red-950/60 px-4 py-3">
+                    <div class="min-w-0">
+                        <div class="text-white font-bold text-sm truncate">${esc(p.nome)}</div>
+                        <div class="text-red-200 text-[11px] truncate">${rotuloLoja(p)}</div>
+                    </div>
+                    <button data-tarja-venc="remover" data-id="${esc(p.id)}" class="${btnBase} bg-red-600 text-white shrink-0">Remover</button>
+                </div>`).join('') + `</div>`
+            : '';
+        tarja.className = '';
+        tarja.innerHTML = `
+            <div class="bg-red-700 border-t-4 border-red-500 text-white px-4 py-3" role="alert">
+                <div class="font-black uppercase tracking-wide text-sm">${titulo}</div>
+                <div class="text-[13px] leading-snug mt-1 text-red-50">${texto}</div>
+                <div class="flex justify-end gap-2 mt-2.5">${btnAgoraNao}${acao}</div>
+            </div>${itens}`;
+        tarja.querySelectorAll('[data-tarja-venc]').forEach(b => b.onclick = () => {
+            const act = b.dataset.tarjaVenc;
+            if (act === 'agora-nao') {
+                lista.forEach(p => ignorados.add(p.id));
+                sessionStorage.setItem('ign_venc', JSON.stringify([...ignorados]));
+                tarjaVencExpandida = false;
+                verificarVencidos();
+            } else if (act === 'ver') {
+                tarjaVencExpandida = !tarjaVencExpandida;
+                verificarVencidos();
+            } else if (act === 'remover') {
+                const id = b.dataset.id;
+                removendoVenc.add(id);
+                verificarVencidos();
+                deleteDoc(refProd(id)).catch(e => { removendoVenc.delete(id); erroDb(e); verificarVencidos(); });
+            }
         });
     }
     document.addEventListener('visibilitychange', () => {
