@@ -17,7 +17,7 @@ document.addEventListener('error', (e) => {
         from "https://www.gstatic.com/firebasejs/10.14.1/firebase-messaging.js";
 
     /* ================= utilidades ================= */
-    const VERSAO_APP = 'v76';
+    const VERSAO_APP = 'v77';
     const elVersao = document.getElementById('versao-login'); if (elVersao) elVersao.textContent = VERSAO_APP;
     const API_BASE = 'https://promotor-ajudante.vercel.app';
     const SETORES = ['Bebidas', 'Doces', 'Higiene', 'Laticínios', 'Leites', 'Limpeza', 'Massas congeladas', 'Molhos', 'Pães', 'Salgadinhos', 'Temperos'];
@@ -689,15 +689,19 @@ document.addEventListener('error', (e) => {
         const nome = (($('#pn') && $('#pn').value.trim()) || scanPendente.nome || '');
         const lojaAtual = ($('#pl') && $('#pl').value) || '';
         const hoje = isoLocal(new Date());
+        const ehVencido = view.tab === 'v';
         const datas = new Set();
         produtos.forEach(pr => {
-            if (!pr.data || pr.data < hoje) return;
+            if (!pr.data) return;
+            // No cadastro de vencido: só datas entre 5 dias antes e 3 dias depois de hoje
+            if (ehVencido) { const d = diasAte(pr.data); if (d < -5 || d > 3) return; }
+            else if (pr.data < hoje) return;
             if (lojaAtual && pr.lojaId === lojaAtual) return;
             const mesmoCodigo = cod && pr.codigo === cod;
             const mesmoNome = nome && norm(pr.nome) === norm(nome);
             if (mesmoCodigo || mesmoNome) datas.add(pr.data);
         });
-        const lista = [...datas].sort().slice(0, 8);
+        const lista = [...datas].sort().slice(0, ehVencido ? 3 : 8);
         if (!lista.length) { box.innerHTML = ''; return; }
         const escolhida = $('#pd') ? $('#pd').value : '';
         box.innerHTML = `<div class="text-[9px] font-black text-amber-500 uppercase ml-2 mb-2">Sugestões de data:</div>
