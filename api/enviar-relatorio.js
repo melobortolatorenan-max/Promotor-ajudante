@@ -53,7 +53,7 @@ module.exports = async (req, res) => {
     const inicioDt = new Date(Date.now() - 3 * 3600 * 1000); inicioDt.setDate(inicioDt.getDate() - 6);
     const inicio = iso(inicioDt);
 
-    const sups = (await base.collection('superiores').get()).docs.map(d => ({ id: d.id, ...d.data() }));
+    const sups = (await base.collection('superiores').get()).docs.map(d => ({ ...d.data(), id: d.id }));
     const comEmail = sups.filter(s => s.email);
     if (!comEmail.length) return res.status(400).json({ erro: 'sem-superiores' });
     const vencs = (await base.collection('vencidos').get()).docs.map(d => d.data()).filter(v => v.dataRetirada >= inicio && v.dataRetirada <= hoje);
