@@ -620,6 +620,32 @@ document.addEventListener('error', (e) => {
         const pl = $('#pl');
         if (pl && s.lojaId && !pl.value) { pl.value = s.lojaId; if (typeof refreshCampoMarca === 'function') refreshCampoMarca(s.lojaId, ''); }
         aplicarMarcaPendente();
+        atualizarSugestoesData();
+    }
+    // Sugestões de data (opção 1 aprovada): chips só com a data, embaixo do vencimento,
+    // vindos do mesmo produto (código ou nome) já cadastrado em OUTRAS lojas. Aparece após a leitura do código.
+    function atualizarSugestoesData() {
+        const box = $('#sug-datas'); if (!box) return;
+        if (!scanPendente || !scanPendente.codigo) { box.innerHTML = ''; return; }
+        const cod = String(($('#pcod') && $('#pcod').value) || scanPendente.codigo || '').replace(/[^0-9A-Za-z]/g, '');
+        const nome = (($('#pn') && $('#pn').value.trim()) || scanPendente.nome || '');
+        const lojaAtual = ($('#pl') && $('#pl').value) || '';
+        const hoje = isoLocal(new Date());
+        const datas = new Set();
+        produtos.forEach(pr => {
+            if (!pr.data || pr.data < hoje) return;
+            if (lojaAtual && pr.lojaId === lojaAtual) return;
+            const mesmoCodigo = cod && pr.codigo === cod;
+            const mesmoNome = nome && norm(pr.nome) === norm(nome);
+            if (mesmoCodigo || mesmoNome) datas.add(pr.data);
+        });
+        const lista = [...datas].sort().slice(0, 8);
+        if (!lista.length) { box.innerHTML = ''; return; }
+        const escolhida = $('#pd') ? $('#pd').value : '';
+        box.innerHTML = `<div class="text-[9px] font-black text-amber-500 uppercase ml-2 mb-2">Sugestões de data:</div>
+            <div class="flex flex-wrap gap-2">${lista.map(d => `<button type="button" data-act="usarDataSugerida" data-data="${esc(d)}" class="flex items-center gap-2 px-4 py-2.5 rounded-full border ${d === escolhida ? 'bg-amber-500 border-amber-500 text-gray-950' : 'border-amber-500 text-amber-500'} text-[13px] font-black"><i data-lucide="calendar" class="w-4 h-4"></i>${fmt(d)}</button>`).join('')}</div>
+            <p class="text-[10px] text-gray-500 ml-2 mt-2">Toque numa data pra preencher</p>`;
+        (window.lucide && lucide.createIcons());
     }
     // Lê o que está digitado no formulário atual (para trocar entre entrada e vencido sem perder nada)
     function capturarFormCadastro() {
@@ -2866,6 +2892,7 @@ ${(!l.endereco || enderecoEditando === l.id) ? `
                     <div class="flex-[2]"><label class="text-[9px] font-black text-gray-500 uppercase ml-2" for="pd">Vencimento</label>
                     <input id="pd" type="date" class="input-custom" value="${esc(p.data)}"></div>
                 </div>
+                <div id="sug-datas"></div>
                 <button data-act="salvarProd" class="btn-amarelo mt-4">SALVAR PRODUTO</button>
                 <button data-act="voltarForm" class="w-full py-3 text-[10px] font-black text-gray-500 uppercase">CANCELAR</button>
             </div>`;
@@ -2948,6 +2975,7 @@ ${(!l.endereco || enderecoEditando === l.id) ? `
                     <div class="flex-[2]"><label class="text-[9px] font-black text-gray-500 uppercase ml-2" for="pd">Data de vencimento</label>
                     <input id="pd" type="date" class="input-custom" value="${esc(v.dataVenc)}"></div>
                 </div>
+                <div id="sug-datas"></div>
                 <p id="dica-estoque" class="text-[10px] text-gray-400 ml-2 leading-snug min-h-[1rem]">${e ? 'Editar um registro não altera o estoque dos produtos.' : ''}</p>
                 <input type="hidden" id="pdret" value="${e ? e.dataRetirada : isoLocal(new Date())}">
                 <p class="text-[10px] text-gray-500 ml-2">Data da retirada: <b class="text-amber-500">${e ? dataBR(e.dataRetirada) : dataBR(isoLocal(new Date())) + ' (hoje)'}</b></p>
@@ -3614,6 +3642,13 @@ ${(!l.endereco || enderecoEditando === l.id) ? `
                 ok: () => { const c = $('#rel-marca').value, per = $('#rel-periodo').value; relAcao = $('#rel-acao').value; relMotivo = $('#rel-motivo').value; if (per === 'datas') abrirCalendario(c); else imprimirVencidos(c, per); },
             });
         },
+        usarDataSugerida: (d) => {
+            const pd = $('#pd'); if (!pd || !d.data) return;
+            pd.value = d.data;
+            atualizarSugestoesData();
+            atualizarMotivoObrigatorio();
+            if (view.tab === 'v') atualizarDicaBaixa();
+        },
         pickSug: (d) => {
             $('#pn').value = d.nome;
             const box = $('#sug'); box.classList.add('hidden'); box.innerHTML = '';
@@ -3999,8 +4034,9 @@ ${(!l.endereco || enderecoEditando === l.id) ? `
             const lUnica = lojas.find(x => x.id === e.target.value);
             if (lUnica && (lUnica.marcas || []).length === 1) { const pm = $('#pm'); if (pm) pm.value = lUnica.marcas[0].id; }
             aplicarMarcaPendente();
+            atualizarSugestoesData();
         }
-        if (e.target.id === 'pd') atualizarMotivoObrigatorio();
+        if (e.target.id === 'pd') { atualizarMotivoObrigatorio(); atualizarSugestoesData(); }
         if (e.target.id === 'f-setor') { filtroSetor = e.target.value; desenhar(false); }
         if (e.target.id === 'l-endereco') { agendarSugestoes(e.target.value); checarCep(e.target.value); }
         // código digitado à mão: busca nome, marca e setor, como na leitura pela câmera
