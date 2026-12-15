@@ -17,7 +17,7 @@ document.addEventListener('error', (e) => {
         from "https://www.gstatic.com/firebasejs/10.14.1/firebase-messaging.js";
 
     /* ================= utilidades ================= */
-    const VERSAO_APP = 'v84';
+    const VERSAO_APP = 'v85';
     if (screen.orientation && screen.orientation.lock) screen.orientation.lock('portrait').catch(() => {});
     const elVersao = document.getElementById('versao-login'); if (elVersao) elVersao.textContent = VERSAO_APP;
     const API_BASE = 'https://promotor-ajudante.vercel.app';
@@ -513,8 +513,14 @@ document.addEventListener('error', (e) => {
         toast('Foto salva.');
     }
 
-    const PDV_PRAZOS = [[24,'24h'],[48,'48h'],[72,'3 dias'],[120,'5 dias'],[168,'1 semana']];
-    const pdvPrazoHoras = () => { const v = parseInt(localStorage.getItem('pdv_prazo_horas') || '48', 10); return PDV_PRAZOS.some(p => p[0] === v) ? v : 48; };
+    const PDV_PRAZOS_CURTOS = [[2,'2 hrs'],[4,'4 hrs'],[6,'6 hrs'],[8,'8 hrs'],['meia-noite','meia-noite']];
+    const PDV_PRAZOS = [[24,'24h'],[48,'48h'],[72,'3 dias'],[120,'5 dias'],[168,'1 sem.']];
+    const PDV_PRAZOS_TODOS = PDV_PRAZOS_CURTOS.concat(PDV_PRAZOS);
+    const pdvPrazoEscolhido = () => { const bruto = localStorage.getItem('pdv_prazo_horas') || ''; if (bruto === 'meia-noite') return 'meia-noite'; const v = parseInt(bruto, 10); return PDV_PRAZOS_TODOS.some(p => p[0] === v) ? v : null; };
+    // 'meia-noite': expira na proxima meia-noite local (horas fracionadas ate la)
+    const pdvPrazoHoras = () => { const e = pdvPrazoEscolhido(); if (e === 'meia-noite') { const d = new Date(); d.setHours(24, 0, 0, 0); return (d.getTime() - Date.now()) / 3600000; } return e || 48; };
+    const pdvPrazoRotulo = (h) => { const p = PDV_PRAZOS_TODOS.find(x => x[0] === h); return p ? p[1] : h + ' hrs'; };
+    let pdvPrazoAberto = false;
     // fila de uploads da foto PDV: uma por vez, em segundo plano, sem travar a câmera
     const pdvFila = []; let pdvEnviando = false, pdvSalvasLote = 0;
     // fila guardada no aparelho (IndexedDB): fechar a camera, usar o app ou
@@ -1547,11 +1553,17 @@ document.addEventListener('error', (e) => {
     function planogramaRender() {
         const t = $('#planograma-corpo');
         if (!planoLoja) {
-            const prazo = pdvPrazoHoras();
+            const prazo = pdvPrazoEscolhido();
+            const rotuloPrazo = prazo ? pdvPrazoRotulo(prazo) : 'em algumas horas';
+            const chipsCurtos = PDV_PRAZOS_CURTOS.map(p => `<button data-act="pdvPrazo" data-h="${p[0]}" class="${p[0] === 'meia-noite' ? 'col-span-2 ' : ''}px-3 py-2.5 rounded-full border text-[13px] font-black ${p[0] === prazo ? 'bg-amber-500 text-black border-amber-500' : 'border-amber-500/70 text-white'}">${p[1]}</button>`).join('');
+            const chipsLongos = PDV_PRAZOS.map(p => `<button data-act="pdvPrazo" data-h="${p[0]}" class="px-2.5 py-1.5 rounded-full border text-[10px] font-black ${p[0] === prazo ? 'bg-amber-500 text-black border-amber-500' : 'border-gray-700 text-gray-400'}">${p[1]}</button>`).join('');
             const cardPdv = `<div class="card-app p-4 mb-3"><div class="text-[9px] text-gray-500 font-black uppercase mb-1">Foto PDV</div>
                 <p class="text-[12px] text-gray-300 mb-3">As fotos ficam salvas aqui na nuvem, sem ir pra galeria do celular, e apagam sozinhas no prazo escolhido.</p>
-                <div class="text-[9px] text-gray-500 font-black uppercase mb-2">Apagar foto depois de:</div>
-                <div class="flex gap-2 flex-wrap mb-3">${PDV_PRAZOS.map(p => `<button data-act="pdvPrazo" data-h="${p[0]}" class="px-3 py-2 rounded-xl border text-[10px] font-black uppercase ${p[0] === prazo ? 'bg-amber-500 text-black border-amber-500' : 'border-gray-700 text-gray-400'}">${p[1]}</button>`).join('')}</div>
+                <div class="text-[9px] text-gray-500 font-black uppercase mb-2">Auto-destruir depois de</div>
+                <button data-act="pdvPrazoAbrir" class="w-full px-3 py-2.5 rounded-xl border text-[14px] font-black ${prazo && !pdvPrazoAberto ? 'bg-amber-500 text-black border-amber-500' : 'border-amber-500 text-amber-500'}">${rotuloPrazo} <span class="text-[11px]">${pdvPrazoAberto ? '▲' : '▼'}</span></button>
+                ${pdvPrazoAberto ? `<div class="grid grid-cols-2 gap-2 mt-3">${chipsCurtos}</div>
+                <div class="text-[11px] text-gray-500 mt-3 mb-2">ou prazos maiores:</div>
+                <div class="flex gap-1.5 flex-wrap">${chipsLongos}</div>` : (prazo ? `<p class="text-[11px] mt-2"><span class="text-green-400 font-bold">✓ ${prazo === 'meia-noite' ? 'Apaga à meia-noite.' : 'Apaga ' + rotuloPrazo + ' após o envio.'}</span><br><span class="text-gray-500">Errou? Toque em “${rotuloPrazo}” pra corrigir.</span></p>` : `<p class="text-[11px] text-gray-500 mt-2">Sem prazo curto escolhido ainda.<br>Toque no botão pra abrir as opções.</p>`)}
                 </div>
                 <div class="text-[9px] text-gray-500 font-black uppercase mt-4 mb-2">Pastas por loja</div>`;
             t.innerHTML = cardPdv + (lojas.length
@@ -4212,7 +4224,8 @@ ${(!l.endereco || enderecoEditando === l.id) ? `
         resumoMes: (d) => resumoMudarMes(Number(d.n)),
         resumoDia: (d) => resumoRender(d.dia),
         planogramaAbrir: () => planogramaAbrir(),
-        pdvPrazo: (d) => { localStorage.setItem('pdv_prazo_horas', d.h); planogramaRender(); },
+        pdvPrazoAbrir: () => { pdvPrazoAberto = !pdvPrazoAberto; planogramaRender(); },
+        pdvPrazo: (d) => { localStorage.setItem('pdv_prazo_horas', d.h); pdvPrazoAberto = false; planogramaRender(); },
         pdvFotoCompartilhar: (d) => pdvFotoCompartilhar(d.id),
         pdvFotoSalvar: (d) => pdvFotoSalvar(d.id),
         pdvSelSair: () => pdvSelSair(),
