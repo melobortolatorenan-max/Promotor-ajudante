@@ -17,7 +17,7 @@ document.addEventListener('error', (e) => {
         from "https://www.gstatic.com/firebasejs/10.14.1/firebase-messaging.js";
 
     /* ================= utilidades ================= */
-    const VERSAO_APP = 'v83';
+    const VERSAO_APP = 'v84';
     if (screen.orientation && screen.orientation.lock) screen.orientation.lock('portrait').catch(() => {});
     const elVersao = document.getElementById('versao-login'); if (elVersao) elVersao.textContent = VERSAO_APP;
     const API_BASE = 'https://promotor-ajudante.vercel.app';
@@ -243,21 +243,57 @@ document.addEventListener('error', (e) => {
         if (f) { const on = camEstado[box].flash; f.classList.toggle('bg-amber-500', on); f.classList.toggle('border-amber-500', on); f.classList.toggle('text-gray-950', on); f.classList.toggle('text-white', !on); }
     }
     function camPrepararBotoes(box) {
-        camEstado[box] = { zoom: 1, flash: false };
+        if (!camEstado[box] || !camEstado[box].manter) camEstado[box] = { zoom: 1, flash: false };
+        camEstado[box].manter = false;
         const t = camTrack(box), caps = t && t.getCapabilities ? t.getCapabilities() : {};
         const barra = document.getElementById(box + '-cam'); if (!barra) return;
-        const mostra = !!(caps.zoom || caps.torch);
+        // PDV sempre mostra 0.6x/1x: sem zoom <1 na lente atual, tenta a ultra-wide
+        const mostra = !!(caps.zoom || caps.torch || box === 'pdv');
         barra.classList.toggle('hidden', !mostra); barra.classList.toggle('flex', mostra);
-        barra.querySelectorAll('[data-z]').forEach(b => b.classList.toggle('hidden', !caps.zoom));
+        barra.querySelectorAll('[data-z]').forEach(b => b.classList.toggle('hidden', !(caps.zoom || box === 'pdv')));
         barra.querySelectorAll('[data-flash]').forEach(b => b.classList.toggle('hidden', !caps.torch));
         camDestacar(box);
     }
     async function camZoom(box, z) {
+        if (box === 'pdv' && z < 1) return pdvZoomUltra();
+        if (box === 'pdv' && pdv.lenteUltra) { await pdvTrocarLente(null); }
         const t = camTrack(box); if (!t || !t.getCapabilities) return;
-        const caps = t.getCapabilities(); if (!caps.zoom) return;
+        const caps = t.getCapabilities(); if (!caps.zoom) { camEstado[box].zoom = z; camDestacar(box); return; }
         const alvo = Math.min(caps.zoom.max, Math.max(caps.zoom.min, z));
         await t.applyConstraints({ advanced: [{ zoom: alvo }] }).catch(() => {});
         camEstado[box].zoom = z; camDestacar(box);
+    }
+    // 0.6x: zoom minimo <1 da lente atual ou lente ultra-wide separada,
+    // quando o aparelho/navegador expoe; senao avisa e fica no 1x.
+    async function pdvTrocarLente(deviceId) {
+        if (pdv.stream) { pdv.stream.getTracks().forEach(t => t.stop()); pdv.stream = null; }
+        const video = deviceId ? { deviceId: { exact: deviceId }, width: { ideal: 1920 }, height: { ideal: 1080 } }
+            : { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } };
+        pdv.stream = await navigator.mediaDevices.getUserMedia({ video, audio: false });
+        pdv.lenteUltra = !!deviceId;
+        const v = $('#pdv-video'); v.srcObject = pdv.stream; await v.play();
+        const track = pdv.stream.getVideoTracks()[0];
+        const caps = track && track.getCapabilities ? track.getCapabilities() : {};
+        if (caps.width && caps.height) await track.applyConstraints({ width: { ideal: caps.width.max }, height: { ideal: caps.height.max } }).catch(() => {});
+        camEstado.pdv.manter = true; camPrepararBotoes('pdv');
+    }
+    async function pdvZoomUltra() {
+        const t = camTrack('pdv'); if (!t) return;
+        const caps = t.getCapabilities ? t.getCapabilities() : {};
+        if (caps.zoom && caps.zoom.min < 0.99) {
+            await t.applyConstraints({ advanced: [{ zoom: Math.max(caps.zoom.min, 0.6) }] }).catch(() => {});
+            camEstado.pdv.zoom = 0.6; camDestacar('pdv'); return;
+        }
+        try {
+            const devs = await navigator.mediaDevices.enumerateDevices();
+            const ultra = devs.find(d => d.kind === 'videoinput' && /ultra|wide|0\.5|grande angular/i.test(d.label || '') && !/front|frontal|selfie/i.test(d.label || ''));
+            if (ultra && ultra.deviceId) {
+                await pdvTrocarLente(ultra.deviceId);
+                camEstado.pdv.zoom = 0.6; camDestacar('pdv'); return;
+            }
+        } catch (e) { console.warn('0.6x PDV:', e); }
+        camEstado.pdv.zoom = 1; camDestacar('pdv');
+        toast('0.6x não disponível neste aparelho/navegador. Ficou no 1x.');
     }
     async function camFlash(box) {
         const t = camTrack(box); if (!t || !t.getCapabilities) return;
@@ -341,11 +377,16 @@ document.addEventListener('error', (e) => {
         await pdvAbrirCamera();
     }
     function pdvFechar() {
+        // fechar a camera NAO cancela a fila: os uploads continuam em segundo
+        // plano usando o app, com indicador discreto fora da camera
         if (screen.orientation && screen.orientation.lock) screen.orientation.lock('portrait').catch(() => {});
         if (pdv.stream) { pdv.stream.getTracks().forEach(t => t.stop()); pdv.stream = null; }
+        pdv.lenteUltra = false;
         pdv.blob = null;
         const v = $('#pdv-video'); if (v) v.srcObject = null;
         const box = $('#pdv'); box.classList.add('hidden'); box.classList.remove('flex');
+        pdvFilaIndicador();
+        if (pdvFila.some(i => !i.erro)) toast('Enviando ' + pdvFila.filter(i => !i.erro).length + ' foto(s) em segundo plano…');
     }
     // Correção de rotação da câmera no app: o quadro do vídeo pode vir deitado
     // (sensor na horizontal) mesmo com o aparelho em outra posição. Se o formato
@@ -366,12 +407,14 @@ document.addEventListener('error', (e) => {
         if (!inc || vw > vh) return 0;
         if (anguloTela === 90 || anguloTela === 270) return 0;
         if (Math.abs(inc.gamma) <= 45 || Math.abs(inc.beta) >= 45) return 0;
-        return inc.gamma < 0 ? 90 : -90;
+        // topo do aparelho p/ esquerda (gamma<0, giro anti-horario): a cena
+        // aparece girada no sentido horario no quadro, corrige -90 (e vice-versa)
+        return inc.gamma < 0 ? -90 : 90;
     }
     function pdvCorrecaoRotacao(vw, vh, anguloTela) {
         const telaPaisagem = anguloTela === 90 || anguloTela === 270;
         const quadroPaisagem = vw > vh;
-        if (telaPaisagem === quadroPaisagem) return 0;
+        if (telaPaisagem === quadroPaisagem) return anguloTela === 180 ? 180 : 0;
         return (anguloTela === 0 || anguloTela === 270) ? 90 : -90;
     }
     async function pdvCapturar(externa) {
@@ -379,6 +422,7 @@ document.addEventListener('error', (e) => {
         const anguloTela = (screen.orientation && typeof screen.orientation.angle === 'number')
             ? screen.orientation.angle
             : (window.innerWidth > window.innerHeight ? 90 : 0);
+        const inclinacaoClique = pdvInclinacao ? { ...pdvInclinacao } : null;
         if (!userInfo) return pdvCapturarPublica(externa);
         const imgExt = (typeof ImageBitmap !== 'undefined' && externa instanceof ImageBitmap) ? externa : null;
         if (!pdvLojaValida()) { pdvListaLojas(null); return; }   // janela de 30 min terminou: pergunta a loja de novo
@@ -398,14 +442,18 @@ document.addEventListener('error', (e) => {
         // foto externa (câmera nativa) já vem corrigida pelo EXIF; a do app,
         // corrige pela posição da tela registrada no clique
         const vw = FW, vh = FH;
-        const correcao = imgExt ? 0 : (pdvCorrecaoRotacao(vw, vh, anguloTela) || pdvCorrecaoFisica(pdvInclinacao, anguloTela, vw, vh));
-        const W0 = correcao ? vh : vw, H0 = correcao ? vw : vh;
+        let correcao = imgExt ? 0 : (pdvCorrecaoRotacao(vw, vh, anguloTela) || pdvCorrecaoFisica(inclinacaoClique, anguloTela, vw, vh));
+        // quadro paisagem mas sensor no lado oposto ao da tela: cena de cabeca p/ baixo
+        if (!correcao && !imgExt && vw > vh && inclinacaoClique && Math.abs(inclinacaoClique.gamma) > 45 && Math.abs(inclinacaoClique.beta) < 45
+            && ((anguloTela === 90 && inclinacaoClique.gamma > 0) || (anguloTela === 270 && inclinacaoClique.gamma < 0))) correcao = 180;
+        const W0 = (correcao === 90 || correcao === -90) ? vh : vw, H0 = (correcao === 90 || correcao === -90) ? vw : vh;
         const c = $('#pdv-canvas'); c.width = W0; c.height = H0;
         const ctx = c.getContext('2d');
         ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
         ctx.save();
         if (correcao === 90) { ctx.translate(W0, 0); ctx.rotate(Math.PI / 2); }
         else if (correcao === -90) { ctx.translate(0, H0); ctx.rotate(-Math.PI / 2); }
+        else if (correcao === 180) { ctx.translate(W0, H0); ctx.rotate(Math.PI); }
         ctx.drawImage(fonte, 0, 0, vw, vh);
         ctx.restore();
         if (quadro && !imgExt && quadro.close) quadro.close();
@@ -469,15 +517,57 @@ document.addEventListener('error', (e) => {
     const pdvPrazoHoras = () => { const v = parseInt(localStorage.getItem('pdv_prazo_horas') || '48', 10); return PDV_PRAZOS.some(p => p[0] === v) ? v : 48; };
     // fila de uploads da foto PDV: uma por vez, em segundo plano, sem travar a câmera
     const pdvFila = []; let pdvEnviando = false, pdvSalvasLote = 0;
-    function pdvFilaIndicador() {
-        const el = document.getElementById('pdv-fila'); if (!el) return;
-        const falhas = pdvFila.filter(i => i.erro).length, pend = pdvFila.length - falhas;
-        if (!pdvFila.length) { el.classList.add('hidden'); return; }
-        el.classList.remove('hidden');
-        el.textContent = falhas ? `⚠ ${falhas} foto(s) não enviada(s) — toque para tentar de novo` : `⏳ Enviando ${pend} foto(s)… pode continuar fotografando`;
-        el.className = 'w-full max-w-sm text-center text-[11px] font-black uppercase rounded-xl px-3 py-2 ' + (falhas ? 'bg-red-950 text-red-400 border border-red-700' : 'bg-gray-900 text-amber-500 border border-amber-500/50');
+    // fila guardada no aparelho (IndexedDB): fechar a camera, usar o app ou
+    // ate reabrir o app nao perde foto pendente; retoma sozinha no login
+    function pdvFilaDb() {
+        return new Promise((res, rej) => {
+            const req = indexedDB.open('promotor-pdv-fila', 1);
+            req.onupgradeneeded = () => req.result.createObjectStore('fila', { keyPath: 'id' });
+            req.onsuccess = () => res(req.result); req.onerror = () => rej(req.error);
+        });
     }
-    function pdvEnfileirar(item) { pdvFila.push(item); pdvFilaIndicador(); pdvProcessarFila(); }
+    async function pdvFilaPersistir(item) {
+        try { const dbx = await pdvFilaDb(); await new Promise((res, rej) => { const tx = dbx.transaction('fila', 'readwrite'); tx.objectStore('fila').put(item); tx.oncomplete = res; tx.onerror = () => rej(tx.error); }); } catch (e) {}
+    }
+    async function pdvFilaApagarPersistida(id) {
+        try { const dbx = await pdvFilaDb(); await new Promise((res) => { const tx = dbx.transaction('fila', 'readwrite'); tx.objectStore('fila').delete(id); tx.oncomplete = res; tx.onerror = res; }); } catch (e) {}
+    }
+    let pdvFilaRestaurada = false;
+    async function pdvFilaRestaurar() {
+        if (pdvFilaRestaurada) return; pdvFilaRestaurada = true;
+        try {
+            const dbx = await pdvFilaDb();
+            const itens = await new Promise((res, rej) => { const rq = dbx.transaction('fila').objectStore('fila').getAll(); rq.onsuccess = () => res(rq.result || []); rq.onerror = () => rej(rq.error); });
+            itens.filter(i => i && i.blob && !pdvFila.some(x => x.id === i.id)).forEach(i => { i.erro = false; pdvFila.push(i); });
+            if (pdvFila.length) { pdvFilaIndicador(); pdvProcessarFila(); }
+        } catch (e) {}
+    }
+    function pdvFilaIndicador() {
+        const falhas = pdvFila.filter(i => i.erro).length, pend = pdvFila.length - falhas;
+        const cameraAberta = !$('#pdv').classList.contains('hidden');
+        const el = document.getElementById('pdv-fila');
+        if (el) {
+            el.classList.toggle('hidden', !pdvFila.length);
+            if (pdvFila.length) {
+                el.textContent = falhas ? `⚠ ${falhas} foto(s) não enviada(s) — toque para tentar de novo` : `⏳ Enviando ${pend} foto(s)… pode continuar fotografando`;
+                el.className = 'w-full max-w-sm text-center text-[11px] font-black uppercase rounded-xl px-3 py-2 ' + (falhas ? 'bg-red-950 text-red-400 border border-red-700' : 'bg-gray-900 text-amber-500 border border-amber-500/50');
+            }
+        }
+        const g = document.getElementById('pdv-fila-global');
+        if (g) {
+            g.classList.toggle('hidden', !pdvFila.length || cameraAberta);
+            if (pdvFila.length) {
+                g.textContent = falhas ? `⚠ ${falhas} foto(s) PDV não enviada(s) — toque p/ tentar de novo` : `⏳ Enviando ${pend} foto(s) PDV em segundo plano…`;
+                g.className = 'fixed left-1/2 -translate-x-1/2 bottom-24 text-center text-[10px] font-black uppercase rounded-full px-4 py-2 shadow-lg ' + (falhas ? 'bg-red-950 text-red-400 border border-red-700' : 'bg-gray-900/95 text-amber-500 border border-amber-500/50');
+                g.style.zIndex = '97';
+            }
+        }
+    }
+    function pdvEnfileirar(item) {
+        item.id = item.id || ('pdv-' + Date.now() + '-' + Math.random().toString(36).slice(2, 8));
+        item.uid = uid;
+        pdvFila.push(item); pdvFilaPersistir(item); pdvFilaIndicador(); pdvProcessarFila();
+    }
     function pdvFilaTentarDeNovo() { pdvFila.forEach(i => { i.erro = false; }); pdvFilaIndicador(); pdvProcessarFila(); }
     async function pdvProcessarFila() {
         if (pdvEnviando) return; pdvEnviando = true;
@@ -485,14 +575,14 @@ document.addEventListener('error', (e) => {
             let item;
             while ((item = pdvFila.find(i => !i.erro))) {
                 const ok = await pdvSalvarNuvem(item);
-                if (ok) { pdvFila.splice(pdvFila.indexOf(item), 1); pdvSalvasLote++; }
+                if (ok) { pdvFila.splice(pdvFila.indexOf(item), 1); pdvFilaApagarPersistida(item.id); pdvSalvasLote++; }
                 else item.erro = true;   // foto fica guardada na fila, sem perder
                 pdvFilaIndicador();
             }
         } finally {
             pdvEnviando = false; pdvFilaIndicador();
             if (pdvSalvasLote && !pdvFila.some(i => !i.erro)) { toast(pdvSalvasLote > 1 ? pdvSalvasLote + ' fotos salvas no card Foto PDV.' : 'Foto salva no card Foto PDV.'); pdvSalvasLote = 0; }
-            if (pdvFila.some(i => i.erro) && $('#pdv').classList.contains('hidden')) aviso('Uma foto PDV não foi enviada. Ela ficou guardada no app — abra a câmera Foto PDV e toque no aviso vermelho para tentar de novo.', { soConfirmar: true });
+            if (pdvFila.some(i => i.erro) && $('#pdv').classList.contains('hidden')) aviso('Uma foto PDV não foi enviada. Ela ficou guardada no app — toque no aviso vermelho embaixo para tentar de novo.', { soConfirmar: true });
         }
     }
     async function pdvSalvarNuvem(item) {
@@ -510,7 +600,7 @@ document.addEventListener('error', (e) => {
             }
             const agora = item.criadoEm || Date.now();
             // mesma coleção dos planogramas (já permitida nas regras), marcada como PDV
-            await addDoc(collection(db, 'users', uid, 'planogramas'), { tipo: 'pdv', lojaId: item.lojaId, lojaNome: item.lojaNome, nomeArq: item.nomeArq, dataUrl, criadoEm: agora, expiraEm: agora + item.prazoHoras * 3600000 });
+            await addDoc(collection(db, 'users', item.uid || uid, 'planogramas'), { tipo: 'pdv', lojaId: item.lojaId, lojaNome: item.lojaNome, nomeArq: item.nomeArq, dataUrl, criadoEm: agora, expiraEm: agora + item.prazoHoras * 3600000 });
             return true;
         } catch (e) { console.error('upload foto PDV:', e); return false; }
     }
@@ -5381,7 +5471,7 @@ ${(!l.endereco || enderecoEditando === l.id) ? `
 
     function entrar(user) {
         const bi = document.getElementById('instalar-ban'); if (bi) bi.remove();
-        uid = user.uid;
+        uid = user.uid; pdvFilaRestaurar();
         if (!localStorage.getItem('tutorial_visto_' + uid)) setTimeout(tutorialAbrir, 1200); userInfo = { displayName: user.displayName, email: user.email };
         const criada = user.metadata && user.metadata.creationTime ? new Date(user.metadata.creationTime) : null;
         criadaEm = criada;
