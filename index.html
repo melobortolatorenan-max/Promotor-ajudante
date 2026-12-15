@@ -197,7 +197,7 @@ html.tema-claro #ajuda-global { background: #ffffff !important; color: #b45309 !
     <section id="tela-carregando" class="secao ativa items-center justify-center p-6 text-center" style="background:#000000">
         <img src="robo.png" class="mb-4 object-contain" style="width:224px;max-width:70vw;height:auto" alt="Robô Ajudante">
         <div id="carregando-txt" class="text-[10px] font-black uppercase tracking-widest text-gray-500">Carregando...</div>
-        <div class="text-[9px] text-gray-700 mt-3 font-bold">v83</div>
+        <div class="text-[9px] text-gray-700 mt-3 font-bold">v84</div>
     </section>
 
     <!-- CÓDIGOS DE BARRAS CADASTRADOS -->
@@ -254,8 +254,8 @@ html.tema-claro #ajuda-global { background: #ffffff !important; color: #b45309 !
             <label class="text-[9px] font-black text-gray-400 uppercase ml-2" for="pdv-nome">Seu nome (aparece na foto)</label>
             <input id="pdv-nome" class="input-custom" maxlength="40" autocomplete="name">
         </div>
-        <div class="w-full max-w-sm flex justify-end"><button id="pdv-trocar" data-act="pdvTrocarLoja" class="hidden w-9 h-9 rounded-full border border-amber-500 text-amber-500 flex items-center justify-center" aria-label="Trocar loja"><i data-lucide="store" class="w-4 h-4"></i></button></div>
-        <div id="pdv-cam" class="hidden justify-center gap-2 mb-3"><button data-act="camZoom" data-box="pdv" data-z="1" class="px-3 py-1 rounded-lg border border-gray-600 text-white text-[11px] font-black">1x</button><button data-act="camZoom" data-box="pdv" data-z="2" class="px-3 py-1 rounded-lg border border-gray-600 text-white text-[11px] font-black">2x</button><button data-act="camFlash" data-box="pdv" data-flash="1" class="px-3 py-1 rounded-lg border border-gray-600 text-white flex items-center"><i data-lucide="zap" class="w-4 h-4"></i></button></div>
+        <div class="w-full max-w-sm flex justify-between items-center"><button data-act="pdvFechar" class="w-9 h-9 rounded-full border border-gray-600 text-gray-200 flex items-center justify-center text-lg font-black" aria-label="Voltar">←</button><button id="pdv-trocar" data-act="pdvTrocarLoja" class="hidden w-9 h-9 rounded-full border border-amber-500 text-amber-500 flex items-center justify-center" aria-label="Trocar loja"><i data-lucide="store" class="w-4 h-4"></i></button></div>
+        <div id="pdv-cam" class="hidden justify-center gap-2 mb-3"><button data-act="camZoom" data-box="pdv" data-z="0.6" class="px-3 py-1 rounded-lg border border-gray-600 text-white text-[11px] font-black">0.6x</button><button data-act="camZoom" data-box="pdv" data-z="1" class="px-3 py-1 rounded-lg border border-gray-600 text-white text-[11px] font-black">1x</button><button data-act="camZoom" data-box="pdv" data-z="2" class="px-3 py-1 rounded-lg border border-gray-600 text-white text-[11px] font-black">2x</button><button data-act="camFlash" data-box="pdv" data-flash="1" class="px-3 py-1 rounded-lg border border-gray-600 text-white flex items-center"><i data-lucide="zap" class="w-4 h-4"></i></button></div>
 <input id="pdv-arquivo" type="file" accept="image/*" capture="environment" class="hidden"><video id="pdv-video" playsinline muted autoplay class="w-full max-w-sm rounded-2xl bg-black" style="aspect-ratio:3/4;object-fit:cover"></video>
         <canvas id="pdv-canvas" class="hidden"></canvas>
         <button id="pdv-fila" data-act="pdvFilaTentarDeNovo" class="hidden w-full max-w-sm text-center text-[11px] font-black uppercase rounded-xl px-3 py-2 bg-gray-900 text-amber-500 border border-amber-500/50" aria-live="polite"></button>
@@ -265,6 +265,7 @@ html.tema-claro #ajuda-global { background: #ffffff !important; color: #b45309 !
             <button id="pdv-share" data-act="pdvCompartilhar" class="invisible w-12 h-12 rounded-full border border-amber-500 text-amber-500 flex items-center justify-center" aria-label="Compartilhar última foto"><i data-lucide="share-2" class="w-5 h-5"></i></button>
         </div>
     </div>
+    <button id="pdv-fila-global" data-act="pdvFilaTentarDeNovo" class="hidden" aria-live="polite"></button>
 
     <!-- LEITOR DE CÓDIGO DE BARRAS -->
     <div id="scan" class="hidden fixed inset-0 flex-col items-center justify-center p-5 gap-4" style="z-index:95;background:rgba(3,7,18,.97)" role="dialog" aria-modal="true">
