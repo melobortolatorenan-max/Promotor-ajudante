@@ -17,7 +17,7 @@ document.addEventListener('error', (e) => {
         from "https://www.gstatic.com/firebasejs/10.14.1/firebase-messaging.js";
 
     /* ================= utilidades ================= */
-    const VERSAO_APP = 'v85';
+    const VERSAO_APP = 'v86';
     if (screen.orientation && screen.orientation.lock) screen.orientation.lock('portrait').catch(() => {});
     const elVersao = document.getElementById('versao-login'); if (elVersao) elVersao.textContent = VERSAO_APP;
     const API_BASE = 'https://promotor-ajudante.vercel.app';
@@ -401,21 +401,19 @@ document.addEventListener('error', (e) => {
             if (typeof e.gamma === 'number' && typeof e.beta === 'number') pdvInclinacao = { gamma: e.gamma, beta: e.beta };
         });
     }
-    // Tela travada em retrato mas aparelho deitado: o quadro vem em retrato
-    // com a cena deitada; gira para a foto sair em paisagem em pe.
-    function pdvCorrecaoFisica(inc, anguloTela, vw, vh) {
-        if (!inc || vw > vh) return 0;
-        if (anguloTela === 90 || anguloTela === 270) return 0;
-        if (Math.abs(inc.gamma) <= 45 || Math.abs(inc.beta) >= 45) return 0;
-        // topo do aparelho p/ esquerda (gamma<0, giro anti-horario): a cena
-        // aparece girada no sentido horario no quadro, corrige -90 (e vice-versa)
-        return inc.gamma < 0 ? -90 : 90;
-    }
-    function pdvCorrecaoRotacao(vw, vh, anguloTela) {
-        const telaPaisagem = anguloTela === 90 || anguloTela === 270;
-        const quadroPaisagem = vw > vh;
-        if (telaPaisagem === quadroPaisagem) return anguloTela === 180 ? 180 : 0;
-        return (anguloTela === 0 || anguloTela === 270) ? 90 : -90;
+    // v86 SEM dupla correção: quadro já paisagem (w>h) NUNCA gira — a cena
+    // já vem em pé e girar de novo é o que deixava de cabeça para baixo.
+    // Só gira quadro retrato com aparelho deitado (tela paisagem ou sensor),
+    // sinal: topo p/ esquerda (tela 90 / gamma<0) corrige -90; topo p/
+    // direita (tela 270 / gamma>0) corrige +90. Carimbo desenhado depois,
+    // sempre na base da foto final.
+    function pdvCorrecaoRotacao(vw, vh, anguloTela, inc) {
+        if (vw > vh) return 0;
+        if (anguloTela === 180) return 180;
+        if (anguloTela === 90) return -90;
+        if (anguloTela === 270) return 90;
+        if (inc && Math.abs(inc.gamma) > 45 && Math.abs(inc.beta) < 45) return inc.gamma < 0 ? -90 : 90;
+        return 0;
     }
     async function pdvCapturar(externa) {
         // posição do aparelho no instante do clique, antes de qualquer espera
@@ -442,10 +440,7 @@ document.addEventListener('error', (e) => {
         // foto externa (câmera nativa) já vem corrigida pelo EXIF; a do app,
         // corrige pela posição da tela registrada no clique
         const vw = FW, vh = FH;
-        let correcao = imgExt ? 0 : (pdvCorrecaoRotacao(vw, vh, anguloTela) || pdvCorrecaoFisica(inclinacaoClique, anguloTela, vw, vh));
-        // quadro paisagem mas sensor no lado oposto ao da tela: cena de cabeca p/ baixo
-        if (!correcao && !imgExt && vw > vh && inclinacaoClique && Math.abs(inclinacaoClique.gamma) > 45 && Math.abs(inclinacaoClique.beta) < 45
-            && ((anguloTela === 90 && inclinacaoClique.gamma > 0) || (anguloTela === 270 && inclinacaoClique.gamma < 0))) correcao = 180;
+        let correcao = imgExt ? 0 : pdvCorrecaoRotacao(vw, vh, anguloTela, inclinacaoClique);
         const W0 = (correcao === 90 || correcao === -90) ? vh : vw, H0 = (correcao === 90 || correcao === -90) ? vw : vh;
         const c = $('#pdv-canvas'); c.width = W0; c.height = H0;
         const ctx = c.getContext('2d');
@@ -514,7 +509,7 @@ document.addEventListener('error', (e) => {
     }
 
     const PDV_PRAZOS_CURTOS = [[2,'2 hrs'],[4,'4 hrs'],[6,'6 hrs'],[8,'8 hrs'],['meia-noite','meia-noite']];
-    const PDV_PRAZOS = [[24,'24h'],[48,'48h'],[72,'3 dias'],[120,'5 dias'],[168,'1 sem.']];
+    const PDV_PRAZOS = [[24,'24h'],[48,'48h'],[72,'3 dias'],[120,'5 dias'],[168,'1 semana']];
     const PDV_PRAZOS_TODOS = PDV_PRAZOS_CURTOS.concat(PDV_PRAZOS);
     const pdvPrazoEscolhido = () => { const bruto = localStorage.getItem('pdv_prazo_horas') || ''; if (bruto === 'meia-noite') return 'meia-noite'; const v = parseInt(bruto, 10); return PDV_PRAZOS_TODOS.some(p => p[0] === v) ? v : null; };
     // 'meia-noite': expira na proxima meia-noite local (horas fracionadas ate la)
@@ -1554,16 +1549,16 @@ document.addEventListener('error', (e) => {
         const t = $('#planograma-corpo');
         if (!planoLoja) {
             const prazo = pdvPrazoEscolhido();
-            const rotuloPrazo = prazo ? pdvPrazoRotulo(prazo) : 'em algumas horas';
-            const chipsCurtos = PDV_PRAZOS_CURTOS.map(p => `<button data-act="pdvPrazo" data-h="${p[0]}" class="${p[0] === 'meia-noite' ? 'col-span-2 ' : ''}px-3 py-2.5 rounded-full border text-[13px] font-black ${p[0] === prazo ? 'bg-amber-500 text-black border-amber-500' : 'border-amber-500/70 text-white'}">${p[1]}</button>`).join('');
-            const chipsLongos = PDV_PRAZOS.map(p => `<button data-act="pdvPrazo" data-h="${p[0]}" class="px-2.5 py-1.5 rounded-full border text-[10px] font-black ${p[0] === prazo ? 'bg-amber-500 text-black border-amber-500' : 'border-gray-700 text-gray-400'}">${p[1]}</button>`).join('');
+            const curtoSel = PDV_PRAZOS_CURTOS.some(p => p[0] === prazo);
+            const rotuloCurto = curtoSel ? pdvPrazoRotulo(prazo) : 'em algumas horas';
+            const chipCls = (sel) => `px-3 py-2 rounded-xl border text-[10px] font-black uppercase ${sel ? 'bg-amber-500 text-black border-amber-500' : 'border-gray-700 text-gray-400'}`;
+            const chipsCurtos = PDV_PRAZOS_CURTOS.map(p => `<button data-act="pdvPrazo" data-h="${p[0]}" class="${chipCls(p[0] === prazo)}">${p[1]}</button>`).join('');
+            const chipsLongos = PDV_PRAZOS.filter(p => p[0] !== 24).map(p => `<button data-act="pdvPrazo" data-h="${p[0]}" class="${chipCls(p[0] === prazo)}">${p[1]}</button>`).join('');
             const cardPdv = `<div class="card-app p-4 mb-3"><div class="text-[9px] text-gray-500 font-black uppercase mb-1">Foto PDV</div>
                 <p class="text-[12px] text-gray-300 mb-3">As fotos ficam salvas aqui na nuvem, sem ir pra galeria do celular, e apagam sozinhas no prazo escolhido.</p>
-                <div class="text-[9px] text-gray-500 font-black uppercase mb-2">Auto-destruir depois de</div>
-                <button data-act="pdvPrazoAbrir" class="w-full px-3 py-2.5 rounded-xl border text-[14px] font-black ${prazo && !pdvPrazoAberto ? 'bg-amber-500 text-black border-amber-500' : 'border-amber-500 text-amber-500'}">${rotuloPrazo} <span class="text-[11px]">${pdvPrazoAberto ? '▲' : '▼'}</span></button>
-                ${pdvPrazoAberto ? `<div class="grid grid-cols-2 gap-2 mt-3">${chipsCurtos}</div>
-                <div class="text-[11px] text-gray-500 mt-3 mb-2">ou prazos maiores:</div>
-                <div class="flex gap-1.5 flex-wrap">${chipsLongos}</div>` : (prazo ? `<p class="text-[11px] mt-2"><span class="text-green-400 font-bold">✓ ${prazo === 'meia-noite' ? 'Apaga à meia-noite.' : 'Apaga ' + rotuloPrazo + ' após o envio.'}</span><br><span class="text-gray-500">Errou? Toque em “${rotuloPrazo}” pra corrigir.</span></p>` : `<p class="text-[11px] text-gray-500 mt-2">Sem prazo curto escolhido ainda.<br>Toque no botão pra abrir as opções.</p>`)}
+                <div class="text-[9px] text-gray-500 font-black uppercase mb-2">Apagar foto depois de:</div>
+                <div class="flex gap-2 flex-wrap mb-3"><button data-act="pdvPrazoAbrir" class="${chipCls(curtoSel)}">${rotuloCurto} ${pdvPrazoAberto ? '▲' : '▼'}</button>${chipsLongos}</div>
+                ${pdvPrazoAberto ? `<div class="flex gap-2 flex-wrap mb-3">${chipsCurtos}</div>` : ''}
                 </div>
                 <div class="text-[9px] text-gray-500 font-black uppercase mt-4 mb-2">Pastas por loja</div>`;
             t.innerHTML = cardPdv + (lojas.length
