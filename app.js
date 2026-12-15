@@ -17,7 +17,7 @@ document.addEventListener('error', (e) => {
         from "https://www.gstatic.com/firebasejs/10.14.1/firebase-messaging.js";
 
     /* ================= utilidades ================= */
-    const VERSAO_APP = 'v86';
+    const VERSAO_APP = 'v87';
     if (screen.orientation && screen.orientation.lock) screen.orientation.lock('portrait').catch(() => {});
     const elVersao = document.getElementById('versao-login'); if (elVersao) elVersao.textContent = VERSAO_APP;
     const API_BASE = 'https://promotor-ajudante.vercel.app';
@@ -280,20 +280,61 @@ document.addEventListener('error', (e) => {
     async function pdvZoomUltra() {
         const t = camTrack('pdv'); if (!t) return;
         const caps = t.getCapabilities ? t.getCapabilities() : {};
-        if (caps.zoom && caps.zoom.min < 0.99) {
-            await t.applyConstraints({ advanced: [{ zoom: Math.max(caps.zoom.min, 0.6) }] }).catch(() => {});
-            camEstado.pdv.zoom = 0.6; camDestacar('pdv'); return;
-        }
+        // rota 1: zoom <1 na lente atual (camera logica), mesmo se o
+        // capabilities anunciar min 1: tenta e confere o zoom real aplicado
+        try {
+            await t.applyConstraints({ advanced: [{ zoom: 0.6 }] });
+            const zReal = t.getSettings ? t.getSettings().zoom : null;
+            if ((caps.zoom && caps.zoom.min < 0.99) || (zReal && zReal < 0.99)) {
+                camEstado.pdv.zoom = 0.6; camDestacar('pdv'); return;
+            }
+        } catch (e) {}
+        // rota 2: lente ultra-wide separada. O rotulo no Android costuma ser
+        // generico ("camera2 2, facing back"), sem "ultra/wide" -- por isso
+        // testa TODA camera traseira exposta pelo deviceId exato e pontua:
+        // zoom min <1, rotulo ultra, foco fixo (sem continuous) e menor
+        // resolucao maxima que a principal indicam a ultra-wide.
+        const idAtual = t.getSettings ? t.getSettings().deviceId : null;
+        const pxAtual = (caps.width && caps.height) ? caps.width.max * caps.height.max : 0;
         try {
             const devs = await navigator.mediaDevices.enumerateDevices();
-            const ultra = devs.find(d => d.kind === 'videoinput' && /ultra|wide|0\.5|grande angular/i.test(d.label || '') && !/front|frontal|selfie/i.test(d.label || ''));
-            if (ultra && ultra.deviceId) {
-                await pdvTrocarLente(ultra.deviceId);
+            const traseiras = devs.filter(d => d.kind === 'videoinput' && d.deviceId && d.deviceId !== idAtual
+                && !/front|frontal|selfie|user/i.test(d.label || ''));
+            const cacheId = localStorage.getItem('pdv_lente_ultra') || '';
+            traseiras.sort((a, b) => (b.deviceId === cacheId) - (a.deviceId === cacheId));
+            let melhor = null;
+            for (const d of traseiras) {
+                try {
+                    await pdvTrocarLente(d.deviceId);
+                    const tr = camTrack('pdv');
+                    const cp = tr && tr.getCapabilities ? tr.getCapabilities() : {};
+                    const st = tr && tr.getSettings ? tr.getSettings() : {};
+                    if (st.facingMode === 'user') continue;
+                    let pontos = 0;
+                    if (/ultra|wide|0\.[56]|grande angular/i.test(d.label || '')) pontos += 4;
+                    if (cp.zoom && cp.zoom.min < 0.99) pontos += 4;
+                    if (!cp.focusMode || !cp.focusMode.includes('continuous')) pontos += 2;
+                    const px = (cp.width && cp.height) ? cp.width.max * cp.height.max : 0;
+                    if (px && pxAtual && px < pxAtual) pontos += 2;
+                    if (!cp.torch) pontos += 1;
+                    console.info('0.6x candidato', d.label, 'pontos', pontos, cp);
+                    if (!melhor || pontos > melhor.pontos) melhor = { deviceId: d.deviceId, pontos };
+                    if (pontos >= 4) break;
+                } catch (e) { console.warn('0.6x lente', d.label, e); }
+            }
+            // so aceita com sinal forte; senao volta pra principal
+            if (melhor && melhor.pontos >= 3) {
+                if ((camTrack('pdv').getSettings() || {}).deviceId !== melhor.deviceId) await pdvTrocarLente(melhor.deviceId);
+                const tr = camTrack('pdv'), cp = tr.getCapabilities ? tr.getCapabilities() : {};
+                if (cp.zoom && cp.zoom.min < 0.99) await tr.applyConstraints({ advanced: [{ zoom: Math.max(cp.zoom.min, 0.6) }] }).catch(() => {});
+                localStorage.setItem('pdv_lente_ultra', melhor.deviceId);
                 camEstado.pdv.zoom = 0.6; camDestacar('pdv'); return;
             }
         } catch (e) { console.warn('0.6x PDV:', e); }
+        // navegador so expoe a principal: restaura e avisa curto
+        try { await pdvTrocarLente(null); } catch (e) {}
         camEstado.pdv.zoom = 1; camDestacar('pdv');
-        toast('0.6x não disponível neste aparelho/navegador. Ficou no 1x.');
+        toast('0.6x não liberado pelo navegador neste aparelho. Ficou no 1x.');
     }
     async function camFlash(box) {
         const t = camTrack(box); if (!t || !t.getCapabilities) return;
@@ -509,9 +550,9 @@ document.addEventListener('error', (e) => {
     }
 
     const PDV_PRAZOS_CURTOS = [[2,'2 hrs'],[4,'4 hrs'],[6,'6 hrs'],[8,'8 hrs'],['meia-noite','meia-noite']];
-    const PDV_PRAZOS = [[24,'24h'],[48,'48h'],[72,'3 dias'],[120,'5 dias'],[168,'1 semana']];
+    const PDV_PRAZOS = [[24,'24h'],[48,'48h'],[72,'3 dias'],[168,'1 semana']];
     const PDV_PRAZOS_TODOS = PDV_PRAZOS_CURTOS.concat(PDV_PRAZOS);
-    const pdvPrazoEscolhido = () => { const bruto = localStorage.getItem('pdv_prazo_horas') || ''; if (bruto === 'meia-noite') return 'meia-noite'; const v = parseInt(bruto, 10); return PDV_PRAZOS_TODOS.some(p => p[0] === v) ? v : null; };
+    const pdvPrazoEscolhido = () => { let bruto = localStorage.getItem('pdv_prazo_horas') || ''; if (bruto === '120') { bruto = '168'; localStorage.setItem('pdv_prazo_horas', '168'); } if (bruto === 'meia-noite') return 'meia-noite'; const v = parseInt(bruto, 10); return PDV_PRAZOS_TODOS.some(p => p[0] === v) ? v : null; };
     // 'meia-noite': expira na proxima meia-noite local (horas fracionadas ate la)
     const pdvPrazoHoras = () => { const e = pdvPrazoEscolhido(); if (e === 'meia-noite') { const d = new Date(); d.setHours(24, 0, 0, 0); return (d.getTime() - Date.now()) / 3600000; } return e || 48; };
     const pdvPrazoRotulo = (h) => { const p = PDV_PRAZOS_TODOS.find(x => x[0] === h); return p ? p[1] : h + ' hrs'; };
@@ -1551,14 +1592,14 @@ document.addEventListener('error', (e) => {
             const prazo = pdvPrazoEscolhido();
             const curtoSel = PDV_PRAZOS_CURTOS.some(p => p[0] === prazo);
             const rotuloCurto = curtoSel ? pdvPrazoRotulo(prazo) : 'em algumas horas';
-            const chipCls = (sel) => `px-3 py-2 rounded-xl border text-[10px] font-black uppercase ${sel ? 'bg-amber-500 text-black border-amber-500' : 'border-gray-700 text-gray-400'}`;
+            const chipCls = (sel) => `flex-1 px-1 py-2 rounded-xl border text-[9px] font-black uppercase whitespace-nowrap text-center ${sel ? 'bg-amber-500 text-black border-amber-500' : 'border-gray-700 text-gray-400'}`;
             const chipsCurtos = PDV_PRAZOS_CURTOS.map(p => `<button data-act="pdvPrazo" data-h="${p[0]}" class="${chipCls(p[0] === prazo)}">${p[1]}</button>`).join('');
             const chipsLongos = PDV_PRAZOS.filter(p => p[0] !== 24).map(p => `<button data-act="pdvPrazo" data-h="${p[0]}" class="${chipCls(p[0] === prazo)}">${p[1]}</button>`).join('');
             const cardPdv = `<div class="card-app p-4 mb-3"><div class="text-[9px] text-gray-500 font-black uppercase mb-1">Foto PDV</div>
                 <p class="text-[12px] text-gray-300 mb-3">As fotos ficam salvas aqui na nuvem, sem ir pra galeria do celular, e apagam sozinhas no prazo escolhido.</p>
                 <div class="text-[9px] text-gray-500 font-black uppercase mb-2">Apagar foto depois de:</div>
-                <div class="flex gap-2 flex-wrap mb-3"><button data-act="pdvPrazoAbrir" class="${chipCls(curtoSel)}">${rotuloCurto} ${pdvPrazoAberto ? '▲' : '▼'}</button>${chipsLongos}</div>
-                ${pdvPrazoAberto ? `<div class="flex gap-2 flex-wrap mb-3">${chipsCurtos}</div>` : ''}
+                <div class="flex gap-1.5 flex-nowrap mb-3"><button data-act="pdvPrazoAbrir" class="${chipCls(curtoSel)}">${rotuloCurto} ${pdvPrazoAberto ? '▲' : '▼'}</button>${chipsLongos}</div>
+                ${pdvPrazoAberto ? `<div class="flex gap-1.5 flex-nowrap mb-3">${chipsCurtos}</div>` : ''}
                 </div>
                 <div class="text-[9px] text-gray-500 font-black uppercase mt-4 mb-2">Pastas por loja</div>`;
             t.innerHTML = cardPdv + (lojas.length
