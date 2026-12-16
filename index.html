@@ -3,7 +3,7 @@
 <head>
     <script>try{var __t=localStorage.getItem('tema');document.documentElement.classList.toggle('tema-claro',__t==='claro');document.documentElement.classList.toggle('tema-escuro',__t!=='claro');}catch(e){}</script>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
     <script src="vigia.js"></script>
     <meta name="theme-color" content="#000000">
     <link rel="manifest" href="manifest.json">
@@ -29,6 +29,7 @@
             color: white;
             margin: 0;
             overflow: hidden;
+            touch-action: pan-x pan-y; /* sem zoom de pinca no app; a camera usa o zoom proprio (0.6x/1x/2x) */
             -webkit-tap-highlight-color: transparent;
         }
 
@@ -197,7 +198,7 @@ html.tema-claro #ajuda-global { background: #ffffff !important; color: #b45309 !
     <section id="tela-carregando" class="secao ativa items-center justify-center p-6 text-center" style="background:#000000">
         <img src="robo.png" class="mb-4 object-contain" style="width:224px;max-width:70vw;height:auto" alt="Robô Ajudante">
         <div id="carregando-txt" class="text-[10px] font-black uppercase tracking-widest text-gray-500">Carregando...</div>
-        <div class="text-[9px] text-gray-700 mt-3 font-bold">v87</div>
+        <div class="text-[9px] text-gray-700 mt-3 font-bold">v88</div>
     </section>
 
     <!-- CÓDIGOS DE BARRAS CADASTRADOS -->
