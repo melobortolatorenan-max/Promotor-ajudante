@@ -10,7 +10,7 @@ try {
   firebase.messaging();   // com o app fechado, o Firebase exibe a notificação e abre o link ao tocar
 } catch (e) { /* aparelho sem suporte a notificações: o app continua funcionando normalmente */ }
 
-const CACHE = 'promotor-ajudante-v36';
+const CACHE = 'promotor-ajudante-v37';
 
 // Arquivos do próprio app (abrem na hora pela cópia guardada; a internet atualiza em segundo plano)
 const LOCAIS = ['./', 'index.html', 'styles.css', 'app.js', 'regras.mjs', 'vigia.js', 'firebase-config.js', 'manifest.json', 'logo.png', 'robo.png', 'robo-login.png', 'logo-modo-claro.png', 'logo-abertura.png', 'icon-192.png', 'icon-512.png'];
@@ -86,6 +86,9 @@ self.addEventListener('message', (e) => { if (e.data === 'guardar-tudo') e.waitU
 async function cachePrimeiro(req) {
   const cache = await caches.open(CACHE);
   const guardado = await cache.match(req, { ignoreSearch: true, ignoreVary: true });
+  // Sem internet: entrega a cópia na hora, sem disparar fetch que só vai
+  // pendurar/concorrer com a abertura (era um por arquivo).
+  if (guardado && !self.navigator.onLine) return guardado;
   const rede = fetch(req).then((r) => { if (r && r.ok) cache.put(req, r.clone()).catch(() => {}); return r; }).catch(() => null);
   if (guardado) return guardado;
   const limite = new Promise((res) => setTimeout(() => res(null), 6000));
