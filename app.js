@@ -465,8 +465,13 @@ document.addEventListener('error', (e) => {
         pdv.blob = null;
         const v = $('#pdv-video'); if (v) v.srcObject = null;
         const box = $('#pdv'); box.classList.add('hidden'); box.classList.remove('flex');
+        // fechar no X/voltar nao cancela nada da fila: limpa erro/espera e retoma o envio em segundo plano
+        pdvFila.forEach(i => { i.erro = false; i.aguardandoRetry = 0; });
         pdvFilaIndicador();
-        if (pdvFila.some(i => !i.erro)) toast('Enviando ' + pdvFila.filter(i => !i.erro).length + ' foto(s) em segundo plano…');
+        pdvProcessarFila();
+        if (pdvFila.length) toast(navigator.onLine
+            ? 'Enviando ' + pdvFila.length + ' foto(s) em segundo plano… pode usar o app.'
+            : pdvFila.length + ' foto(s) guardada(s) no app. Envia quando a internet voltar.');
     }
     // Correção de rotação da câmera no app: o quadro do vídeo pode vir deitado
     // (sensor na horizontal) mesmo com o aparelho em outra posição. Se o formato
@@ -608,7 +613,8 @@ document.addEventListener('error', (e) => {
         });
     }
     async function pdvFilaPersistir(item) {
-        try { const dbx = await pdvFilaDb(); await new Promise((res, rej) => { const tx = dbx.transaction('fila', 'readwrite'); tx.objectStore('fila').put(item); tx.oncomplete = res; tx.onerror = () => rej(tx.error); }); } catch (e) {}
+        try { const dbx = await pdvFilaDb(); await new Promise((res, rej) => { const tx = dbx.transaction('fila', 'readwrite'); tx.objectStore('fila').put(item); tx.oncomplete = res; tx.onerror = () => rej(tx.error); }); return true; }
+        catch (e) { console.warn('fila PDV nao persistiu:', e); return false; }
     }
     async function pdvFilaApagarPersistida(id) {
         try { const dbx = await pdvFilaDb(); await new Promise((res) => { const tx = dbx.transaction('fila', 'readwrite'); tx.objectStore('fila').delete(id); tx.oncomplete = res; tx.onerror = res; }); } catch (e) {}
@@ -619,7 +625,7 @@ document.addEventListener('error', (e) => {
         try {
             const dbx = await pdvFilaDb();
             const itens = await new Promise((res, rej) => { const rq = dbx.transaction('fila').objectStore('fila').getAll(); rq.onsuccess = () => res(rq.result || []); rq.onerror = () => rej(rq.error); });
-            itens.filter(i => i && i.blob && !pdvFila.some(x => x.id === i.id)).forEach(i => { i.erro = false; pdvFila.push(i); });
+            itens.filter(i => i && i.blob && (!i.uid || i.uid === uid) && !pdvFila.some(x => x.id === i.id)).forEach(i => { i.erro = false; i.aguardandoRetry = 0; pdvFila.push(i); });
             if (pdvFila.length) { pdvFilaIndicador(); pdvProcessarFila(); }
         } catch (e) {}
     }
@@ -644,30 +650,41 @@ document.addEventListener('error', (e) => {
             }
         }
     }
-    function pdvEnfileirar(item) {
+    async function pdvEnfileirar(item) {
         item.id = item.id || ('pdv-' + Date.now() + '-' + Math.random().toString(36).slice(2, 8));
         item.uid = uid;
-        pdvFila.push(item); pdvFilaPersistir(item); pdvFilaIndicador(); pdvProcessarFila();
+        pdvFila.push(item); pdvFilaIndicador();
+        await pdvFilaPersistir(item);   // guarda no aparelho ANTES de enviar: fechar camera/app nao perde a foto
+        pdvProcessarFila();
         const boxPlano = $('#planograma');
         if (boxPlano && !boxPlano.classList.contains('hidden')) { if (planoLoja) pdvFotosLojaRender(); else planogramaRender(true); }
     }
-    function pdvFilaTentarDeNovo() { pdvFila.forEach(i => { i.erro = false; }); pdvFilaIndicador(); pdvProcessarFila(); }
+    const PDV_RETRY_MS = [15000, 30000, 60000];
+    function pdvFilaTentarDeNovo() { pdvFila.forEach(i => { i.erro = false; i.aguardandoRetry = 0; i.tentativas = 0; }); pdvFilaIndicador(); pdvProcessarFila(); }
     async function pdvProcessarFila() {
         if (pdvEnviando) return;
         if (!navigator.onLine) { pdvFilaIndicador(); return; }   // fica guardada; envia sozinha quando a internet voltar
         pdvEnviando = true;
         try {
             let item;
-            while ((item = pdvFila.find(i => !i.erro))) {
+            while ((item = pdvFila.find(i => !i.erro && !i.aguardandoRetry))) {
                 const ok = await pdvSalvarNuvem(item);
                 if (ok) { pdvFila.splice(pdvFila.indexOf(item), 1); pdvFilaApagarPersistida(item.id); pdvSalvasLote++; }
-                else item.erro = true;   // foto fica guardada na fila, sem perder
+                else {
+                    // falha passageira nao cancela: tenta de novo sozinho (15s/30s/60s), foto guardada na fila
+                    item.tentativas = (item.tentativas || 0) + 1;
+                    if (item.tentativas <= PDV_RETRY_MS.length && navigator.onLine) {
+                        item.aguardandoRetry = Date.now() + PDV_RETRY_MS[item.tentativas - 1];
+                        const alvo = item;
+                        setTimeout(() => { alvo.aguardandoRetry = 0; pdvFilaIndicador(); pdvProcessarFila(); }, PDV_RETRY_MS[item.tentativas - 1]);
+                    } else item.erro = true;
+                }
                 pdvFilaIndicador();
             }
         } finally {
             pdvEnviando = false; pdvFilaIndicador();
             if (pdvSalvasLote && !pdvFila.some(i => !i.erro)) { toast(pdvSalvasLote > 1 ? pdvSalvasLote + ' fotos salvas no card Foto PDV.' : 'Foto salva no card Foto PDV.'); pdvSalvasLote = 0; }
-            if (pdvFila.some(i => i.erro) && $('#pdv').classList.contains('hidden')) aviso('Uma foto PDV não foi enviada. Ela ficou guardada no app — toque no aviso vermelho embaixo para tentar de novo.', { soConfirmar: true });
+            if (pdvFila.some(i => i.erro) && $('#pdv').classList.contains('hidden')) toast('Uma foto PDV ainda não foi enviada. Ela ficou guardada no app — toque no aviso vermelho embaixo para tentar de novo.');
         }
     }
     async function pdvSalvarNuvem(item) {
@@ -686,8 +703,7 @@ document.addEventListener('error', (e) => {
             const agora = item.criadoEm || Date.now();
             // mesma coleção dos planogramas (já permitida nas regras), marcada como PDV.
             // doc com o id da fila: tentar de novo (offline/fechar o app) nao duplica a foto
-            const envio = setDoc(doc(db, 'users', item.uid || uid, 'planogramas', item.id), { tipo: 'pdv', lojaId: item.lojaId, lojaNome: item.lojaNome, nomeArq: item.nomeArq, dataUrl, criadoEm: agora, expiraEm: agora + item.prazoHoras * 3600000 });
-            await Promise.race([envio, new Promise((_, rej) => setTimeout(() => rej(new Error('tempo esgotado')), 45000))]);
+            await setDoc(doc(db, 'users', item.uid || uid, 'planogramas', item.id), { tipo: 'pdv', lojaId: item.lojaId, lojaNome: item.lojaNome, nomeArq: item.nomeArq, dataUrl, criadoEm: agora, expiraEm: agora + item.prazoHoras * 3600000 });
             return true;
         } catch (e) { console.error('upload foto PDV:', e); return false; }
     }
@@ -2492,7 +2508,7 @@ document.addEventListener('error', (e) => {
     }
     window.addEventListener('online', atualizarFaixaConexao);
     window.addEventListener('offline', atualizarFaixaConexao);
-    window.addEventListener('online', () => { pdvFila.forEach(i => { i.erro = false; }); pdvFilaIndicador(); pdvProcessarFila(); codigosPendentesEnviar(); });
+    window.addEventListener('online', () => { pdvFila.forEach(i => { i.erro = false; i.aguardandoRetry = 0; }); pdvFilaIndicador(); pdvProcessarFila(); codigosPendentesEnviar(); });
 
     // Status do modo offline (service worker + arquivos guardados no aparelho), mostrado em Configurações
     async function atualizarStatusOffline() {
@@ -5568,8 +5584,9 @@ ${(!l.endereco || enderecoEditando === l.id) ? `
         });
     }
     document.addEventListener('visibilitychange', () => {
-        if (document.visibilityState === 'visible' && uid) { aplicarAcesso(); limparVencidosAntigos(); atualizar(); verificarVencidos(); }
+        if (document.visibilityState === 'visible' && uid) { aplicarAcesso(); limparVencidosAntigos(); atualizar(); verificarVencidos(); pdvFilaIndicador(); pdvProcessarFila(); }
     });
+    window.addEventListener('pageshow', () => { pdvFilaIndicador(); pdvProcessarFila(); });
 
     /* ================= notificações (FCM) ================= */
     async function ativarNotificacoes(silencioso) {
