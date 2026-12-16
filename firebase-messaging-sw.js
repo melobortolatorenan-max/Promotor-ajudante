@@ -10,7 +10,7 @@ try {
   firebase.messaging();   // com o app fechado, o Firebase exibe a notificação e abre o link ao tocar
 } catch (e) { /* aparelho sem suporte a notificações: o app continua funcionando normalmente */ }
 
-const CACHE = 'promotor-ajudante-v34';
+const CACHE = 'promotor-ajudante-v35';
 
 // Arquivos do próprio app (abrem na hora pela cópia guardada; a internet atualiza em segundo plano)
 const LOCAIS = ['./', 'index.html', 'styles.css', 'app.js', 'regras.mjs', 'vigia.js', 'firebase-config.js', 'manifest.json', 'logo.png', 'robo.png', 'robo-login.png', 'logo-modo-claro.png', 'logo-abertura.png', 'icon-192.png', 'icon-512.png'];
@@ -38,6 +38,22 @@ async function guardarUm(url, cache) {
   } catch (_) {}
   return false;
 }
+// Guarda tambem os arquivos de fonte (woff2) citados no CSS do Google Fonts,
+// senao a fonte nao abre sem internet
+async function guardarFontes(cache) {
+  try {
+    const cssUrl = CDN.find(u => u.indexOf('fonts.googleapis.com') >= 0);
+    let css = '';
+    const guardado = await cache.match(cssUrl, { ignoreVary: true });
+    if (guardado) css = await guardado.clone().text();
+    if (!css || css.indexOf('woff2') < 0) {
+      const r = await fetch(cssUrl, { mode: 'cors', credentials: 'omit' });
+      if (r && r.ok) { css = await r.clone().text(); await cache.put(cssUrl, r); }
+    }
+    const fontes = [...new Set([...css.matchAll(/url\((https:[^)]+\.woff2)\)/g)].map(m => m[1]))];
+    await Promise.all(fontes.map(u => guardarUm(u, cache)));
+  } catch (_) {}
+}
 // Guarda tudo no aparelho; confere o que ficou faltando e tenta de novo
 async function guardarTudo() {
   const cache = await caches.open(CACHE);
@@ -48,9 +64,9 @@ async function guardarTudo() {
       const tem = await cache.match(u, { ignoreSearch: true, ignoreVary: true });
       if (!tem) faltando.push(u);
     }
-    if (!faltando.length) return;
-    await Promise.all(faltando.map(u => guardarUm(u, cache)));
+    if (faltando.length) await Promise.all(faltando.map(u => guardarUm(u, cache)));
   }
+  await guardarFontes(cache);
 }
 
 self.addEventListener('install', (e) => { self.skipWaiting(); e.waitUntil(guardarTudo()); });

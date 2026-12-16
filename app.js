@@ -17,8 +17,9 @@ document.addEventListener('error', (e) => {
         from "https://www.gstatic.com/firebasejs/10.14.1/firebase-messaging.js";
 
     /* ================= utilidades ================= */
-    const VERSAO_APP = 'v87';
+    const VERSAO_APP = 'v88';
     if (screen.orientation && screen.orientation.lock) screen.orientation.lock('portrait').catch(() => {});
+    document.addEventListener('gesturestart', (e) => e.preventDefault());   // iOS: sem zoom de pinca no app
     const elVersao = document.getElementById('versao-login'); if (elVersao) elVersao.textContent = VERSAO_APP;
     const API_BASE = 'https://promotor-ajudante.vercel.app';
     const SETORES = ['Bebidas', 'Doces', 'Higiene', 'Laticínios', 'Leites', 'Limpeza', 'Massas congeladas', 'Molhos', 'Pães', 'Salgadinhos', 'Temperos'];
@@ -71,15 +72,15 @@ document.addEventListener('error', (e) => {
     function registrarVisitaAuto(lojaId) {
         const l = lojas.find(x => x.id === lojaId);
         if (!l || !uid) return;
-        if (!infoDiaLoja(l).atendeHoje) return;   // fora do dia de atendimento não conta como visita
+        const foraRota = !infoDiaLoja(l).atendeHoje;   // fora da rota do dia: registra igual, marcada foraRota (entra no relatorio e soma nas visitadas do dia)
         const hoje = isoLocal(new Date()), chave = `${lojaId}|${hoje}`;
         if (visitasMarcadasSessao.has(chave) || visitas.some(v => v.lojaId === lojaId && v.data === hoje && !v.semVisita && !v.extra)) return;
         visitasMarcadasSessao.add(chave);
         const ag = new Date();
         const hora = `${String(ag.getHours()).padStart(2, '0')}:${String(ag.getMinutes()).padStart(2, '0')}`;
 
-        addDoc(collection(db, 'users', uid, 'visitas'), { lojaId, lojaNome: l.nome, data: hoje, hora, criadoEm: serverTimestamp() })
-            .then((ref) => { tarjaDesfazer(`Visita registrada em <b>${esc(l.nome)}</b> às ${hora}.`, () =>
+        addDoc(collection(db, 'users', uid, 'visitas'), { lojaId, lojaNome: l.nome, data: hoje, hora, ...(foraRota ? { foraRota: true } : {}), criadoEm: serverTimestamp() })
+            .then((ref) => { tarjaDesfazer(`Visita registrada em <b>${esc(l.nome)}</b> às ${hora}${foraRota ? ' (fora da rota)' : ''}.`, () =>
                 deleteDoc(doc(db, 'users', uid, 'visitas', ref.id)).then(() => { visitasMarcadasSessao.delete(chave); toast('Visita desfeita.'); }).catch(erroDb), 10000); })
             .catch(e => { visitasMarcadasSessao.delete(chave); erroDb(e); });
     }
@@ -265,51 +266,75 @@ document.addEventListener('error', (e) => {
     }
     // 0.6x: zoom minimo <1 da lente atual ou lente ultra-wide separada,
     // quando o aparelho/navegador expoe; senao avisa e fica no 1x.
-    async function pdvTrocarLente(deviceId) {
+    async function pdvTrocarLente(deviceId, teste) {
         if (pdv.stream) { pdv.stream.getTracks().forEach(t => t.stop()); pdv.stream = null; }
-        const video = deviceId ? { deviceId: { exact: deviceId }, width: { ideal: 1920 }, height: { ideal: 1080 } }
-            : { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } };
+        // testando lente (0.6x): resolucao menor, para a ultra-wide nao ser recusada pelo pedido grande
+        const larg = teste ? 1280 : 1920, alt = teste ? 720 : 1080;
+        const video = deviceId ? { deviceId: { exact: deviceId }, width: { ideal: larg }, height: { ideal: alt } }
+            : { facingMode: { ideal: 'environment' }, width: { ideal: larg }, height: { ideal: alt } };
         pdv.stream = await navigator.mediaDevices.getUserMedia({ video, audio: false });
         pdv.lenteUltra = !!deviceId;
         const v = $('#pdv-video'); v.srcObject = pdv.stream; await v.play();
         const track = pdv.stream.getVideoTracks()[0];
         const caps = track && track.getCapabilities ? track.getCapabilities() : {};
-        if (caps.width && caps.height) await track.applyConstraints({ width: { ideal: caps.width.max }, height: { ideal: caps.height.max } }).catch(() => {});
+        if (!teste && caps.width && caps.height) await track.applyConstraints({ width: { ideal: caps.width.max }, height: { ideal: caps.height.max } }).catch(() => {});
         camEstado.pdv.manter = true; camPrepararBotoes('pdv');
+    }
+    // Diagnostico TEMPORARIO do 0.6x na tela (remover depois do teste no POCO): toque para fechar
+    function pdvDiag(linhas) {
+        let el = document.getElementById('pdv-diag');
+        if (!el) {
+            el = document.createElement('div'); el.id = 'pdv-diag';
+            el.style.cssText = 'position:fixed;left:12px;right:12px;top:12px;z-index:120;background:rgba(17,24,39,.96);border:1px solid #f59e0b;border-radius:14px;padding:12px;color:#e5e7eb;font:11px/1.5 monospace;white-space:pre-wrap;max-height:55vh;overflow:auto';
+            el.title = 'Toque para fechar';
+            el.onclick = () => el.remove();
+            document.body.appendChild(el);
+        }
+        el.textContent = 'Diagnóstico 0.6x (temporário — toque p/ fechar)\n' + linhas.join('\n');
     }
     async function pdvZoomUltra() {
         const t = camTrack('pdv'); if (!t) return;
         const caps = t.getCapabilities ? t.getCapabilities() : {};
+        const diag = [];
         // rota 1: zoom <1 na lente atual (camera logica), mesmo se o
         // capabilities anunciar min 1: tenta e confere o zoom real aplicado
         try {
             await t.applyConstraints({ advanced: [{ zoom: 0.6 }] });
             const zReal = t.getSettings ? t.getSettings().zoom : null;
+            diag.push(`lente atual: zoom min ${caps.zoom ? caps.zoom.min : '-'} · zoom real apos pedir 0.6: ${zReal ?? '-'}`);
             if ((caps.zoom && caps.zoom.min < 0.99) || (zReal && zReal < 0.99)) {
+                diag.push('resultado: 0.6x na lente atual ✓');
+                pdvDiag(diag);
                 camEstado.pdv.zoom = 0.6; camDestacar('pdv'); return;
             }
-        } catch (e) {}
+        } catch (e) { diag.push('lente atual: zoom 0.6 recusado (' + (e && e.name || e) + ')'); }
         // rota 2: lente ultra-wide separada. O rotulo no Android costuma ser
         // generico ("camera2 2, facing back"), sem "ultra/wide" -- por isso
-        // testa TODA camera traseira exposta pelo deviceId exato e pontua:
-        // zoom min <1, rotulo ultra, foco fixo (sem continuous) e menor
-        // resolucao maxima que a principal indicam a ultra-wide.
+        // testa TODA camera traseira exposta pelo deviceId exato (resolucao
+        // menor no teste) e pontua. Havendo mais de uma traseira, aceita a
+        // melhor candidata mesmo com pontuacao baixa.
         const idAtual = t.getSettings ? t.getSettings().deviceId : null;
         const pxAtual = (caps.width && caps.height) ? caps.width.max * caps.height.max : 0;
+        let totalCameras = 0, totalTraseiras = 1;
         try {
             const devs = await navigator.mediaDevices.enumerateDevices();
-            const traseiras = devs.filter(d => d.kind === 'videoinput' && d.deviceId && d.deviceId !== idAtual
+            const videos = devs.filter(d => d.kind === 'videoinput');
+            totalCameras = videos.length;
+            diag.push(`cameras expostas pelo navegador: ${totalCameras}`);
+            videos.forEach((d, i) => diag.push(` ${i + 1}. ${d.label || '(sem rotulo)'}${d.deviceId === idAtual ? ' [atual]' : ''}`));
+            const traseiras = videos.filter(d => d.deviceId && d.deviceId !== idAtual
                 && !/front|frontal|selfie|user/i.test(d.label || ''));
+            totalTraseiras = traseiras.length + 1;
             const cacheId = localStorage.getItem('pdv_lente_ultra') || '';
             traseiras.sort((a, b) => (b.deviceId === cacheId) - (a.deviceId === cacheId));
             let melhor = null;
             for (const d of traseiras) {
                 try {
-                    await pdvTrocarLente(d.deviceId);
+                    await pdvTrocarLente(d.deviceId, true);
                     const tr = camTrack('pdv');
                     const cp = tr && tr.getCapabilities ? tr.getCapabilities() : {};
                     const st = tr && tr.getSettings ? tr.getSettings() : {};
-                    if (st.facingMode === 'user') continue;
+                    if (st.facingMode === 'user') { diag.push(` ${d.label || d.deviceId.slice(0, 8)}: frontal, ignorada`); continue; }
                     let pontos = 0;
                     if (/ultra|wide|0\.[56]|grande angular/i.test(d.label || '')) pontos += 4;
                     if (cp.zoom && cp.zoom.min < 0.99) pontos += 4;
@@ -317,24 +342,37 @@ document.addEventListener('error', (e) => {
                     const px = (cp.width && cp.height) ? cp.width.max * cp.height.max : 0;
                     if (px && pxAtual && px < pxAtual) pontos += 2;
                     if (!cp.torch) pontos += 1;
-                    console.info('0.6x candidato', d.label, 'pontos', pontos, cp);
-                    if (!melhor || pontos > melhor.pontos) melhor = { deviceId: d.deviceId, pontos };
+                    diag.push(` ${d.label || d.deviceId.slice(0, 8)}: ${pontos} pts · zoom ${cp.zoom ? cp.zoom.min + '-' + cp.zoom.max : '-'} · foco ${(cp.focusMode || []).join('/') || '-'} · max ${cp.width ? cp.width.max + 'x' + cp.height.max : '-'} · lanterna ${cp.torch ? 'sim' : 'nao'}`);
+                    if (!melhor || pontos > melhor.pontos || (pontos === melhor.pontos && px && (!melhor.px || px < melhor.px))) melhor = { deviceId: d.deviceId, pontos, px, rotulo: d.label || '' };
                     if (pontos >= 4) break;
-                } catch (e) { console.warn('0.6x lente', d.label, e); }
+                } catch (e) { diag.push(` ${d.label || d.deviceId.slice(0, 8)}: erro ao abrir (${e && e.name || e})`); }
             }
-            // so aceita com sinal forte; senao volta pra principal
-            if (melhor && melhor.pontos >= 3) {
+            if (melhor && (melhor.pontos >= 3 || totalTraseiras > 1)) {
                 if ((camTrack('pdv').getSettings() || {}).deviceId !== melhor.deviceId) await pdvTrocarLente(melhor.deviceId);
+                else { const tr0 = camTrack('pdv'), cp0 = tr0.getCapabilities ? tr0.getCapabilities() : {}; if (cp0.width && cp0.height) await tr0.applyConstraints({ width: { ideal: cp0.width.max }, height: { ideal: cp0.height.max } }).catch(() => {}); }
                 const tr = camTrack('pdv'), cp = tr.getCapabilities ? tr.getCapabilities() : {};
                 if (cp.zoom && cp.zoom.min < 0.99) await tr.applyConstraints({ advanced: [{ zoom: Math.max(cp.zoom.min, 0.6) }] }).catch(() => {});
                 localStorage.setItem('pdv_lente_ultra', melhor.deviceId);
+                diag.push(`resultado: usando ${melhor.rotulo || 'outra lente traseira'} (${melhor.pontos} pts) como 0.6x ✓`);
+                pdvDiag(diag);
                 camEstado.pdv.zoom = 0.6; camDestacar('pdv'); return;
             }
-        } catch (e) { console.warn('0.6x PDV:', e); }
-        // navegador so expoe a principal: restaura e avisa curto
-        try { await pdvTrocarLente(null); } catch (e) {}
+        } catch (e) { diag.push('erro geral: ' + (e && e.name || e)); console.warn('0.6x PDV:', e); }
+        // sem candidata: restaura a principal (se saiu dela) e avisa com honestidade
+        const atualAgora = camTrack('pdv');
+        if (pdv.lenteUltra || (atualAgora && atualAgora.getSettings && atualAgora.getSettings().deviceId !== idAtual)) {
+            try { await pdvTrocarLente(null); } catch (e) {}
+        }
         camEstado.pdv.zoom = 1; camDestacar('pdv');
-        toast('0.6x não liberado pelo navegador neste aparelho. Ficou no 1x.');
+        if (totalCameras <= 1) {
+            diag.push('resultado: o navegador so expoe 1 camera neste aparelho (sem a ultra-wide). Ficou no 1x.');
+            pdvDiag(diag);
+            toast('O navegador só expõe 1 câmera neste aparelho, sem a ultra-wide. Ficou no 1x.');
+        } else {
+            diag.push('resultado: nenhuma lente traseira aceita. Ficou no 1x.');
+            pdvDiag(diag);
+            toast('0.6x não liberado pelo navegador neste aparelho. Ficou no 1x.');
+        }
     }
     async function camFlash(box) {
         const t = camTrack(box); if (!t || !t.getCapabilities) return;
@@ -423,6 +461,7 @@ document.addEventListener('error', (e) => {
         if (screen.orientation && screen.orientation.lock) screen.orientation.lock('portrait').catch(() => {});
         if (pdv.stream) { pdv.stream.getTracks().forEach(t => t.stop()); pdv.stream = null; }
         pdv.lenteUltra = false;
+        const diagEl = document.getElementById('pdv-diag'); if (diagEl) diagEl.remove();
         pdv.blob = null;
         const v = $('#pdv-video'); if (v) v.srcObject = null;
         const box = $('#pdv'); box.classList.add('hidden'); box.classList.remove('flex');
@@ -591,7 +630,7 @@ document.addEventListener('error', (e) => {
         if (el) {
             el.classList.toggle('hidden', !pdvFila.length);
             if (pdvFila.length) {
-                el.textContent = falhas ? `⚠ ${falhas} foto(s) não enviada(s) — toque para tentar de novo` : `⏳ Enviando ${pend} foto(s)… pode continuar fotografando`;
+                el.textContent = falhas ? `⚠ ${falhas} foto(s) não enviada(s) — toque para tentar de novo` : !navigator.onLine ? `⏳ ${pend} foto(s) aguardando internet — ficam guardadas no app` : `⏳ Enviando ${pend} foto(s)… pode continuar fotografando`;
                 el.className = 'w-full max-w-sm text-center text-[11px] font-black uppercase rounded-xl px-3 py-2 ' + (falhas ? 'bg-red-950 text-red-400 border border-red-700' : 'bg-gray-900 text-amber-500 border border-amber-500/50');
             }
         }
@@ -599,7 +638,7 @@ document.addEventListener('error', (e) => {
         if (g) {
             g.classList.toggle('hidden', !pdvFila.length || cameraAberta);
             if (pdvFila.length) {
-                g.textContent = falhas ? `⚠ ${falhas} foto(s) PDV não enviada(s) — toque p/ tentar de novo` : `⏳ Enviando ${pend} foto(s) PDV em segundo plano…`;
+                g.textContent = falhas ? `⚠ ${falhas} foto(s) PDV não enviada(s) — toque p/ tentar de novo` : !navigator.onLine ? `⏳ ${pend} foto(s) PDV aguardando internet` : `⏳ Enviando ${pend} foto(s) PDV em segundo plano…`;
                 g.className = 'fixed left-1/2 -translate-x-1/2 bottom-24 text-center text-[10px] font-black uppercase rounded-full px-4 py-2 shadow-lg ' + (falhas ? 'bg-red-950 text-red-400 border border-red-700' : 'bg-gray-900/95 text-amber-500 border border-amber-500/50');
                 g.style.zIndex = '97';
             }
@@ -609,10 +648,14 @@ document.addEventListener('error', (e) => {
         item.id = item.id || ('pdv-' + Date.now() + '-' + Math.random().toString(36).slice(2, 8));
         item.uid = uid;
         pdvFila.push(item); pdvFilaPersistir(item); pdvFilaIndicador(); pdvProcessarFila();
+        const boxPlano = $('#planograma');
+        if (boxPlano && !boxPlano.classList.contains('hidden')) { if (planoLoja) pdvFotosLojaRender(); else planogramaRender(true); }
     }
     function pdvFilaTentarDeNovo() { pdvFila.forEach(i => { i.erro = false; }); pdvFilaIndicador(); pdvProcessarFila(); }
     async function pdvProcessarFila() {
-        if (pdvEnviando) return; pdvEnviando = true;
+        if (pdvEnviando) return;
+        if (!navigator.onLine) { pdvFilaIndicador(); return; }   // fica guardada; envia sozinha quando a internet voltar
+        pdvEnviando = true;
         try {
             let item;
             while ((item = pdvFila.find(i => !i.erro))) {
@@ -641,8 +684,10 @@ document.addEventListener('error', (e) => {
                 if (dataUrl.length < 900000) break;
             }
             const agora = item.criadoEm || Date.now();
-            // mesma coleção dos planogramas (já permitida nas regras), marcada como PDV
-            await addDoc(collection(db, 'users', item.uid || uid, 'planogramas'), { tipo: 'pdv', lojaId: item.lojaId, lojaNome: item.lojaNome, nomeArq: item.nomeArq, dataUrl, criadoEm: agora, expiraEm: agora + item.prazoHoras * 3600000 });
+            // mesma coleção dos planogramas (já permitida nas regras), marcada como PDV.
+            // doc com o id da fila: tentar de novo (offline/fechar o app) nao duplica a foto
+            const envio = setDoc(doc(db, 'users', item.uid || uid, 'planogramas', item.id), { tipo: 'pdv', lojaId: item.lojaId, lojaNome: item.lojaNome, nomeArq: item.nomeArq, dataUrl, criadoEm: agora, expiraEm: agora + item.prazoHoras * 3600000 });
+            await Promise.race([envio, new Promise((_, rej) => setTimeout(() => rej(new Error('tempo esgotado')), 45000))]);
             return true;
         } catch (e) { console.error('upload foto PDV:', e); return false; }
     }
@@ -652,21 +697,41 @@ document.addEventListener('error', (e) => {
             await Promise.all(snap.docs.filter(d => d.data().tipo === 'pdv' && (d.data().expiraEm || 0) <= ag).map(d => deleteDoc(d.ref))); } catch (e) {}
     }
     function pdvRestante(expiraEm) { const ms = expiraEm - Date.now(); if (ms <= 0) return 'expirada'; const h = Math.floor(ms / 3600000), m = Math.floor(ms % 3600000 / 60000); return h >= 24 ? `apaga em ${Math.floor(h/24)}d ${h%24}h` : `apaga em ${h}h ${m}min`; }
-    let pdvFotosCache = [];
+    let pdvFotosCache = [], pdvFotosCarregadas = false;
     async function pdvCarregarFotos() {
-        await pdvLimparExpiradas();
-        const snap = await getDocs(collection(db, 'users', uid, 'planogramas'));
-        pdvFotosCache = snap.docs.map(d => ({ ...d.data(), id: d.id })).filter(f => f.tipo === 'pdv' && (f.expiraEm || 0) > Date.now()).sort((x, y) => y.criadoEm - x.criadoEm);
+        // sem internet: le do que ja esta guardado no aparelho (cache + fila), sem travar a tela
+        if (!navigator.onLine) { pdvFotosCache = pdvFotosCache.filter(f => (f.expiraEm || 0) > Date.now()); return pdvFotosCache; }
+        try {
+            await pdvLimparExpiradas();
+            const snap = await getDocs(collection(db, 'users', uid, 'planogramas'));
+            pdvFotosCache = snap.docs.map(d => ({ ...d.data(), id: d.id })).filter(f => f.tipo === 'pdv' && (f.expiraEm || 0) > Date.now()).sort((x, y) => y.criadoEm - x.criadoEm);
+            pdvFotosCarregadas = true;
+        } catch (e) { console.warn('fotos PDV (usando cache):', e); pdvFotosCache = pdvFotosCache.filter(f => (f.expiraEm || 0) > Date.now()); }
         return pdvFotosCache;
     }
+    // lojas com foto PDV mais recente primeiro (inclui a fila pendente); sem foto, ordem alfabetica
+    function pdvOrdemLojas(lista) {
+        const recencia = {};
+        pdvFotosCache.forEach(f => { if (f.lojaId) recencia[f.lojaId] = Math.max(recencia[f.lojaId] || 0, f.criadoEm || 0); });
+        pdvFila.forEach(i => { if (i.lojaId) recencia[i.lojaId] = Math.max(recencia[i.lojaId] || 0, i.criadoEm || Date.now()); });
+        return [...lista].sort((a, b) => (recencia[b.id] || 0) - (recencia[a.id] || 0) || a.nome.localeCompare(b.nome, 'pt-BR'));
+    }
+    function pdvPastasContadores() {
+        document.querySelectorAll('[data-pasta-loja]').forEach(el => {
+            const fs = pdvFotosCache.filter(f => f.lojaId === el.dataset.pastaLoja);
+            const fila = pdvFila.filter(i => i.lojaId === el.dataset.pastaLoja).length;
+            const total = fs.length + fila;
+            const prox = fs.length ? Math.min(...fs.map(f => f.expiraEm)) : 0;
+            el.textContent = !total ? (pdvFotosCarregadas || !navigator.onLine ? 'Nenhuma foto salva' : 'Carregando...')
+                : fila ? `${total} foto${total > 1 ? 's' : ''} · ${fila} aguardando envio`
+                : `${fs.length} foto${fs.length > 1 ? 's' : ''} · ${pdvRestante(prox)}`;
+        });
+    }
     async function pdvPastasCarregar() {
-        try { const fotos = await pdvCarregarFotos();
-            document.querySelectorAll('[data-pasta-loja]').forEach(el => {
-                const fs = fotos.filter(f => f.lojaId === el.dataset.pastaLoja);
-                const prox = fs.length ? Math.min(...fs.map(f => f.expiraEm)) : 0;
-                el.textContent = fs.length ? `${fs.length} foto${fs.length > 1 ? 's' : ''} · ${pdvRestante(prox)}` : 'Nenhuma foto salva';
-            });
-        } catch (e) { erroDb(e); }
+        await pdvCarregarFotos();
+        const box = $('#planograma');
+        if (!planoLoja && box && !box.classList.contains('hidden')) planogramaRender(true);   // reordena pela foto mais recente
+        else pdvPastasContadores();
     }
     function pdvGrupoTempo(f) { const h = (Date.now() - f.criadoEm) / 3600000; return h <= 24 ? 'Últimas 24h' : h <= 72 ? '3 dias atrás' : h <= 120 ? '5 dias atrás' : 'Mais de 5 dias atrás'; }
     let pdvSelModo = false;
@@ -676,7 +741,9 @@ document.addEventListener('error', (e) => {
     function pdvFotosLojaRender() {
         const box = $('#pdv-fotos-loja'); if (!box) return;
         const fotos = pdvFotosCache.filter(f => f.lojaId === planoLoja);
-        if (!fotos.length) { box.innerHTML = '<p class="text-gray-500 text-[11px]">Nenhuma foto PDV salva nesta loja. Tire uma foto e ela fica aqui até apagar sozinha.</p>'; return; }
+        const pendentes = pdvFila.filter(i => i.lojaId === planoLoja);
+        if (!fotos.length && !pendentes.length) { box.innerHTML = '<p class="text-gray-500 text-[11px]">Nenhuma foto PDV salva nesta loja. Tire uma foto e ela fica aqui até apagar sozinha.</p>'; return; }
+        const htmlPendentes = pendentes.length ? `<div class="text-[9px] text-gray-500 font-black uppercase mt-4 mb-2">Aguardando envio</div><div class="grid grid-cols-2 gap-3">` + pendentes.map(i => `<div class="relative card-app p-1"><img src="${URL.createObjectURL(i.blob)}" class="w-full rounded-lg" alt="Foto PDV aguardando envio"><div class="text-[10px] px-1 py-1"><span class="text-amber-500 font-bold">⏳ ${navigator.onLine ? 'enviando…' : 'aguardando internet'}</span></div></div>`).join('') + '</div>' : '';
         const barra = pdvSelModo ? `<div class="sticky top-0 z-10 flex items-center gap-2 bg-black/95 border border-amber-500/60 rounded-xl px-2 py-2 mb-2">
             <button data-act="pdvSelSair" class="w-8 h-8 rounded-full bg-white/10 text-white font-black" aria-label="Cancelar seleção">✕</button>
             <span class="text-white text-[11px] font-black uppercase flex-1">${pdvSel.size} selecionada${pdvSel.size > 1 ? 's' : ''}</span>
@@ -684,7 +751,7 @@ document.addEventListener('error', (e) => {
             <button data-act="pdvSelSalvar" class="px-2 py-2 rounded-lg bg-amber-500 text-black text-[10px] font-black uppercase" aria-label="Salvar selecionadas na galeria">⬇ Salvar</button>
             <button data-act="pdvSelEnviar" class="px-2 py-2 rounded-lg bg-green-600 text-white text-[10px] font-black uppercase" aria-label="Enviar selecionadas no WhatsApp">Enviar</button></div>`
             : '<p class="text-gray-500 text-[10px] mb-1">Pressione uma foto para selecionar várias.</p>';
-        box.innerHTML = barra + ['Últimas 24h','3 dias atrás','5 dias atrás','Mais de 5 dias atrás'].map(g => {
+        box.innerHTML = barra + htmlPendentes + ['Últimas 24h','3 dias atrás','5 dias atrás','Mais de 5 dias atrás'].map(g => {
             const fs = fotos.filter(f => pdvGrupoTempo(f) === g); if (!fs.length) return '';
             return `<div class="text-[9px] text-gray-500 font-black uppercase mt-4 mb-2">${g}</div><div class="grid grid-cols-2 gap-3">` + fs.map(f => { const sel = pdvSel.has(f.id); return `<div data-pdv-foto="${esc(f.id)}" class="relative card-app p-1 select-none ${sel ? 'outline outline-2 outline-green-500' : ''}" style="-webkit-touch-callout:none"><img src="${f.dataUrl}" class="w-full rounded-lg pointer-events-none" alt="Foto PDV" draggable="false">
             ${pdvSelModo ? `<span class="absolute top-2 left-2 w-7 h-7 rounded-full ${sel ? 'bg-green-600 text-white' : 'bg-black/80 text-gray-400'} font-black flex items-center justify-center text-sm">${sel ? '✓' : ''}</span>` : ''}
@@ -706,7 +773,7 @@ document.addEventListener('error', (e) => {
     }
     async function pdvFotosLojaCarregar() {
         const box = $('#pdv-fotos-loja'); if (!box) return;
-        try { await pdvCarregarFotos(); pdvFotosLojaRender(); } catch (e) { erroDb(e); }
+        await pdvCarregarFotos(); pdvFotosLojaRender();   // offline: cache + fila, sem erro na tela
     }
     async function pdvArquivoDeFoto(f) { const blob = await (await fetch(f.dataUrl)).blob(); return new File([blob], f.nomeArq || 'foto-pdv.jpg', { type: 'image/jpeg' }); }
     async function pdvFotoCompartilhar(id) {
@@ -964,7 +1031,22 @@ document.addEventListener('error', (e) => {
         return `<div class="flex gap-2 mb-5">${btn('p', 'package-plus', 'Cadastrar entrada', 'bg-amber-500 border-amber-500 text-gray-950', 'border-gray-700 text-gray-400')}${btn('v', 'package-x', 'Cadastrar vencido', 'bg-red-600 border-red-600 text-white', 'border-gray-700 text-gray-400')}</div>`;
     }
     // Quem chega primeiro define o nome do código (setor e marca vêm junto)
+    function codigosPendentesEnviar() {
+        if (!navigator.onLine || !db) return;
+        let fila = [];
+        try { fila = JSON.parse(localStorage.getItem('codigos_pendentes') || '[]'); } catch (e) {}
+        if (!fila.length) return;
+        localStorage.removeItem('codigos_pendentes');
+        fila.forEach(item => registrarNomeCodigo(item.cod, item.dados));
+    }
     async function registrarNomeCodigo(cod, dados) {
+        if (!navigator.onLine) {
+            try {
+                const fila = JSON.parse(localStorage.getItem('codigos_pendentes') || '[]');
+                if (!fila.some(i => i.cod === cod)) { fila.push({ cod, dados }); localStorage.setItem('codigos_pendentes', JSON.stringify(fila)); }
+            } catch (e) {}
+            return;
+        }
         const ref = doc(db, 'codigos', cod);
         try {
             await runTransaction(db, async (t) => {
@@ -1115,37 +1197,96 @@ document.addEventListener('error', (e) => {
             + '</div>';
     }
     function abrirImpressaoVenc(titulo, html) { return abrirImpressao(titulo, html + htmlResumoVencidos(ultimaListaVenc)); }
-    // ---- bloco de notas: fica salvo neste aparelho por 12 horas ----
+    // ---- bloco de notas: lista de anotacoes neste aparelho, cada uma expira em 12 horas ----
     const NOTAS_MS = 12 * 60 * 60 * 1000;
     const chaveNotas = () => 'notas_' + (uid || 'local');
-    function notasLer() {
+    let notasEditandoId = null;
+    function notasGravarLista(lista) { localStorage.setItem(chaveNotas(), JSON.stringify({ notas: lista })); }
+    function notasLerLista() {
         try {
             const r = JSON.parse(localStorage.getItem(chaveNotas()) || 'null');
-            if (!r || Date.now() - r.salvoEm > NOTAS_MS) { localStorage.removeItem(chaveNotas()); return ''; }
-            return r.texto || '';
-        } catch (e) { return ''; }
+            let lista = [];
+            if (r && Array.isArray(r.notas)) lista = r.notas;
+            else if (r && r.texto) lista = [{ id: 'n' + (r.salvoEm || Date.now()), texto: r.texto, salvoEm: r.salvoEm || Date.now() }];   // formato antigo (texto unico)
+            const vivas = lista.filter(n => n && n.texto && Date.now() - (n.salvoEm || 0) <= NOTAS_MS)
+                .sort((a, b) => (b.salvoEm || 0) - (a.salvoEm || 0));
+            if (vivas.length !== lista.length || (r && !Array.isArray(r.notas))) notasGravarLista(vivas);
+            return vivas;
+        } catch (e) { return []; }
+    }
+    function notasRestante(salvoEm) {
+        const ms = NOTAS_MS - (Date.now() - salvoEm);
+        if (ms <= 0) return 'expirando';
+        const h = Math.floor(ms / 3600000), m = Math.floor(ms % 3600000 / 60000);
+        return h > 0 ? `apaga em ${h}h ${m}min` : `apaga em ${m}min`;
+    }
+    function notasRenderLista() {
+        const box = document.getElementById('notas-lista'); if (!box) return;
+        const lista = notasLerLista();
+        box.innerHTML = lista.length ? lista.map(n => `<div class="card-app p-4 mb-3">
+            <p class="text-[13px] text-gray-100 whitespace-pre-wrap break-words">${esc(n.texto)}</p>
+            <div class="flex items-center justify-between mt-2">
+                <span class="text-[10px] text-gray-500 font-bold uppercase">${notasRestante(n.salvoEm)}</span>
+                <span class="flex items-center">
+                    <button data-act="notasEditar" data-id="${esc(n.id)}" class="p-2 text-amber-500" aria-label="Editar anotação"><i data-lucide="pencil" class="w-4 h-4"></i></button>
+                    <button data-act="notasExcluir" data-id="${esc(n.id)}" class="p-2 text-red-500" aria-label="Excluir anotação"><i data-lucide="trash-2" class="w-4 h-4"></i></button>
+                </span>
+            </div></div>`).join('')
+            : '<p class="text-gray-500 text-[11px] text-center mt-4">Nenhuma anotação salva ainda.</p>';
+        (window.lucide && lucide.createIcons());
     }
     function notasAbrir() {
         notasFechar();
+        notasEditandoId = null;
         const ov = document.createElement('div');
         ov.id = 'notas-ov';
         ov.className = 'fixed inset-0 z-[95] bg-black overflow-y-auto p-4';
         ov.innerHTML = `<div class="w-full max-w-md mx-auto pb-10">
             <h1 class="font-black italic uppercase text-amber-500 text-2xl leading-tight mb-2">Anote suas idéias</h1>
-            <p class="text-[12px] text-gray-300 mb-4">As informações ficam salvas por <b class="text-red-500">12 horas</b>.</p>
-            <textarea id="notas-txt" class="w-full min-h-[55vh] rounded-2xl bg-[#111827] border border-gray-800 text-white p-4 text-[14px] outline-none"></textarea>
+            <p class="text-[12px] text-gray-300 mb-4">Cada anotação fica salva por <b class="text-red-500">12 horas</b>.</p>
+            <textarea id="notas-txt" class="w-full min-h-[28vh] rounded-2xl bg-[#111827] border border-gray-800 text-white p-4 text-[14px] outline-none" placeholder="Escreva aqui..."></textarea>
             <button data-act="notasSalvar" class="btn-amarelo mt-4">SALVAR</button>
-            <p class="text-[12px] text-gray-300 mt-4 text-center">As informações ficam salvas por <b class="text-red-500">12 horas</b>.</p>
+            <div id="notas-lista" class="mt-5"></div>
             <button data-act="notasFechar" class="w-full py-3 mt-2 text-[10px] font-black uppercase text-gray-500">Voltar</button>
         </div>`;
         document.body.appendChild(ov);
-        document.getElementById('notas-txt').value = notasLer();
+        notasRenderLista();
     }
-    function notasFechar() { const ov = document.getElementById('notas-ov'); if (ov) ov.remove(); }
+    function notasFechar() { const ov = document.getElementById('notas-ov'); if (ov) ov.remove(); notasEditandoId = null; }
     function notasSalvar() {
-        const t = document.getElementById('notas-txt');
-        localStorage.setItem(chaveNotas(), JSON.stringify({ texto: t.value, salvoEm: Date.now() }));
-        toast('Anotação salva. Fica guardada por 12 horas.');
+        const t = document.getElementById('notas-txt'); if (!t) return;
+        const texto = t.value.trim();
+        if (!texto) return aviso('Escreva algo antes de salvar.', { soConfirmar: true });
+        const lista = notasLerLista();
+        if (notasEditandoId) {
+            const n = lista.find(x => x.id === notasEditandoId);
+            if (n) { n.texto = texto; n.salvoEm = Date.now(); }   // editar renova as 12 horas
+            notasEditandoId = null;
+            toast('Anotação atualizada. Fica guardada por 12 horas.');
+        } else {
+            lista.unshift({ id: 'n' + Date.now() + Math.random().toString(36).slice(2, 6), texto, salvoEm: Date.now() });
+            toast('Anotação salva. Fica guardada por 12 horas.');
+        }
+        notasGravarLista(lista);
+        t.value = '';
+        notasRenderLista();
+    }
+    function notasEditar(id) {
+        const n = notasLerLista().find(x => x.id === id); if (!n) return;
+        const t = document.getElementById('notas-txt'); if (!t) return;
+        notasEditandoId = id;
+        t.value = n.texto;
+        t.focus();
+        t.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        toast('Editando a anotação. Toque em SALVAR para guardar.');
+    }
+    function notasExcluir(id) {
+        aviso('Excluir esta anotação?', { titulo: 'BLOCO DE NOTAS', okTexto: 'Excluir', ok: () => {
+            notasGravarLista(notasLerLista().filter(x => x.id !== id));
+            if (notasEditandoId === id) { notasEditandoId = null; const t = document.getElementById('notas-txt'); if (t) t.value = ''; }
+            notasRenderLista();
+            toast('Anotação excluída.');
+        } });
     }
     // ---- sem visita hoje: motivo obrigatório ----
     function semVisitaAbrir(lojaId) {
@@ -1495,7 +1636,9 @@ document.addEventListener('error', (e) => {
         const norm = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toLowerCase();
         // ordem: marca (alfabética) e, dentro da marca, nome (alfabética)
         const lista = [...porCodigo.values()].sort((a, b) => norm(marcaDe(a)).localeCompare(norm(marcaDe(b)), 'pt-BR') || norm(a.nome).localeCompare(norm(b.nome), 'pt-BR'));
-        if (!lista.length) return '<p class="text-gray-500 text-[11px]">Nenhum código cadastrado ainda.</p>';
+        if (!lista.length) return navigator.onLine
+            ? '<p class="text-gray-500 text-[11px]">Nenhum código cadastrado ainda.</p>'
+            : '<p class="text-gray-500 text-[11px]">Sem internet e nenhum código guardado neste aparelho ainda. Abra a lista uma vez com internet para ela ficar guardada.</p>';
         let html = '<table class="w-full text-[11px]"><thead><tr class="text-left text-gray-500 uppercase text-[9px]"><th class="py-2 pr-2">Produto</th><th class="pr-2">Marca</th><th class="text-center pr-2">Imagem</th><th>Código</th></tr></thead><tbody>';
         let marcaAtual = null;
         for (const p of lista) {
@@ -1513,7 +1656,7 @@ document.addEventListener('error', (e) => {
         if (!p || !p.codigo) return;
         // mesmo desenho para todos os itens: código de barras gerado a partir do número
         const corpo = `<div class="bg-white rounded-xl p-3">${gerarBarrasSvg(p.codigo) || `<p class="text-black text-center">${esc(p.codigo)}</p>`}</div>`;
-        aviso(corpo, { titulo: String(p.codigo), soConfirmar: true });
+        aviso(corpo, { titulo: String(p.nome || 'Produto').toUpperCase(), soConfirmar: true });   // titulo amarelo = nome; o codigo fica embaixo das barras
     }
     // ---- avaliação do app (fica nas Configurações e pode ser alterada a qualquer momento) ----
     function htmlAvaliacao() {
@@ -1586,7 +1729,7 @@ document.addEventListener('error', (e) => {
     function planogramaAbrir() { const b = $('#planograma'); b.classList.remove('hidden'); b.classList.add('flex'); planoLoja = null; planogramaRender(); }
     function planogramaFechar() { const b = $('#planograma'); b.classList.add('hidden'); b.classList.remove('flex'); }
     function planogramaVoltar() { planoLoja = null; planogramaRender(); }
-    function planogramaRender() {
+    function planogramaRender(semRecarregar) {
         const t = $('#planograma-corpo');
         if (!planoLoja) {
             const prazo = pdvPrazoEscolhido();
@@ -1603,17 +1746,18 @@ document.addEventListener('error', (e) => {
                 </div>
                 <div class="text-[9px] text-gray-500 font-black uppercase mt-4 mb-2">Pastas por loja</div>`;
             t.innerHTML = cardPdv + (lojas.length
-                ? [...lojas].sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR')).map(l => `<button data-act="planogramaLoja" data-id="${esc(l.id)}" class="card-app w-full p-4 mb-3 text-left flex items-center justify-between"><div><div class="text-white font-black italic uppercase text-sm">📁 ${esc(l.nome)}</div><div data-pasta-loja="${esc(l.id)}" class="text-gray-500 text-[11px]">Carregando...</div></div><i data-lucide="chevron-right" class="w-5 h-5 text-amber-500"></i></button>`).join('')
+                ? pdvOrdemLojas(lojas).map(l => `<button data-act="planogramaLoja" data-id="${esc(l.id)}" class="card-app w-full p-4 mb-3 text-left flex items-center justify-between"><div><div class="text-white font-black italic uppercase text-sm">${esc(l.nome)}</div><div data-pasta-loja="${esc(l.id)}" class="text-gray-500 text-[11px]">Carregando...</div></div><i data-lucide="chevron-right" class="w-5 h-5 text-amber-500"></i></button>`).join('')
                 : '<p class="text-gray-500 text-[11px]">Nenhuma loja cadastrada.</p>');
             (window.lucide && lucide.createIcons());
-            pdvPastasCarregar();
+            pdvPastasContadores();
+            if (!semRecarregar) pdvPastasCarregar();
             return;
         }
         const l = lojas.find(x => x.id === planoLoja);
         t.innerHTML = `<div class="flex items-center justify-between mb-3">
                 <button data-act="planogramaVoltar" class="text-amber-500 font-black text-[11px] uppercase">← Lojas</button>
                 <button data-act="planogramaCamera" class="flex items-center gap-2 px-3 py-2 rounded-xl border border-amber-500 text-amber-500 text-[10px] font-black uppercase"><i data-lucide="camera" class="w-4 h-4"></i> Foto</button></div>
-            <div class="text-white font-black italic uppercase text-sm mb-1">📁 ${esc(l ? l.nome : '')}</div>
+            <div class="text-white font-black italic uppercase text-sm mb-1">${esc(l ? l.nome : '')}</div>
             <div class="text-[9px] text-gray-500 font-black uppercase mt-3">Fotos PDV salvas</div>
             <div id="pdv-fotos-loja" class="text-[11px] text-gray-500">Carregando...</div>
             <div class="text-[9px] text-gray-500 font-black uppercase mt-6 mb-2">Planograma da loja</div>
@@ -1632,7 +1776,7 @@ document.addEventListener('error', (e) => {
                 ? docsPlano.map(d => `<div class="relative card-app p-1"><img src="${d.data().dataUrl}" data-act="planogramaVer" data-id="${esc(d.id)}" class="w-full rounded-lg cursor-pointer" alt="Planograma">
                     <button data-act="planogramaExcluir" data-id="${esc(d.id)}" class="absolute top-2 right-2 w-7 h-7 rounded-full bg-black/80 text-red-500 font-black" aria-label="Excluir foto">✕</button></div>`).join('')
                 : '<p class="col-span-2">Nenhuma foto de planograma ainda. Toque em Foto para cadastrar.</p>';
-        } catch (e) { erroDb(e); }
+        } catch (e) { if (!navigator.onLine) box.innerHTML = '<p class="col-span-2">Sem internet: o planograma aparece quando a conexão voltar. A foto PDV continua funcionando.</p>'; else erroDb(e); }
     }
     function imagemComprimida(arq, maxLado, qualidade) {
         return new Promise((ok, erro) => {
@@ -1696,8 +1840,10 @@ document.addEventListener('error', (e) => {
     function salvarProdutoVoz(p) {
         const dados = { nome: p.nome, qtd: null, semQtd: true, data: p.data, lojaId: p.lojaId, marcaId: p.marcaId, setor: null, codigo: null, fotoCodigo: null };
         addDoc(colProd(), { ...dados, criadoEm: serverTimestamp() })
-            .then(r => { ultimoRegistro = { colecao: 'produtos', id: r.id, nome: p.nome }; registrarVisitaAuto(p.lojaId); toast(`Produto cadastrado: <b>${esc(p.nome)}</b>.`); })
+            .then(r => { ultimoRegistro = { colecao: 'produtos', id: r.id, nome: p.nome }; })
             .catch(erroDb);
+        registrarVisitaAuto(p.lojaId);
+        toast(`Produto cadastrado: <b>${esc(p.nome)}</b>.`);
     }
 
     /* ---- desfazer último cadastro ---- */
@@ -1748,7 +1894,7 @@ document.addEventListener('error', (e) => {
             const linha = (t, s2) => `<div class="card-app p-3 mb-2"><div class="text-white font-bold text-[12px]">${esc(t)}</div><div class="text-gray-500 text-[10px]">${esc(s2)}</div></div>`;
             detalhe = `<div class="mt-4"><div class="text-[9px] text-gray-500 font-black uppercase mb-2">${dataBR(diaSel)}</div>
                 ${rets.map(v => linha(`Retirada: ${v.nome} · ${v.qtd} un`, `${nomeLoja(v.lojaId)} · validade ${dataBR(v.dataVenc)}${v.motivo ? ' · ' + v.motivo : ''}`)).join('')}
-                ${vis.map(v => linha(`Visita: ${v.lojaNome}`, `às ${v.hora}`)).join('')}
+                ${vis.map(v => linha(`Visita: ${v.lojaNome}`, `às ${v.hora}${v.foraRota ? ' · fora da rota' : ''}${v.semVisita ? ' · sem visita' + (v.motivo ? ': ' + v.motivo : '') : ''}`)).join('')}
                 ${cads.map(p => linha(`Cadastro: ${p.nome}`, `${nomeLoja(p.lojaId)} · validade ${dataBR(p.data)}`)).join('')}
                 ${!rets.length && !cads.length && !vis.length ? '<p class="text-gray-500 text-[11px]">Nada registrado neste dia.</p>' : ''}</div>`;
         }
@@ -1856,10 +2002,10 @@ document.addEventListener('error', (e) => {
     async function visitaRegistrar(lojaId) {
         const l = lojas.find(x => x.id === lojaId);
         if (!l) return;
-        if (!infoDiaLoja(l).atendeHoje) return aviso('Hoje não é dia de atendimento desta loja.', { soConfirmar: true });
+        const foraRota = !infoDiaLoja(l).atendeHoje;   // visita fora da rota do dia tambem registra (marcada foraRota)
         const agora = new Date(), data = isoLocal(agora), hora = `${String(agora.getHours()).padStart(2, '0')}:${String(agora.getMinutes()).padStart(2, '0')}`;
         const gravar = () => {
-            return addDoc(collection(db, 'users', uid, 'visitas'), { lojaId, lojaNome: l.nome, data, hora, criadoEm: serverTimestamp() })
+            return addDoc(collection(db, 'users', uid, 'visitas'), { lojaId, lojaNome: l.nome, data, hora, ...(foraRota ? { foraRota: true } : {}), criadoEm: serverTimestamp() })
                 .then((ref) => {
                     tarjaDesfazer(`Visita registrada em <b>${esc(l.nome)}</b> às ${hora}.`, () =>
                         deleteDoc(doc(db, 'users', uid, 'visitas', ref.id)).then(() => toast('Visita desfeita.')).catch(erroDb));
@@ -1902,7 +2048,7 @@ document.addEventListener('error', (e) => {
         const hoje = isoLocal(new Date()), dias = diasDaLoja(l), diaSemana = new Date().getDay();
         const nomes = ['domingo', 'segunda-feira', 'terça-feira', 'quarta-feira', 'quinta-feira', 'sexta-feira', 'sábado'];
         const atendeHoje = dias.includes(diaSemana) || visitas.some(v => v.extra && v.lojaId === l.id && v.data === hoje);
-        const visitouHoje = atendeHoje ? visitas.filter(v => v.lojaId === l.id && v.data === hoje && !v.semVisita && !v.extra).sort((x, y) => x.hora.localeCompare(y.hora))[0] : undefined;
+        const visitouHoje = visitas.filter(v => v.lojaId === l.id && v.data === hoje && !v.semVisita && !v.extra).sort((x, y) => (x.hora || '').localeCompare(y.hora || ''))[0];   // inclui visita fora da rota
         const semHoje = visitas.some(v => v.lojaId === l.id && v.data === hoje && v.semVisita);
         let proximo = null;
         if (dias.length) for (let k = 1; k <= 7; k++) { const d = (diaSemana + k) % 7; if (dias.includes(d)) { proximo = { k, d }; break; } }
@@ -1919,7 +2065,7 @@ document.addEventListener('error', (e) => {
     const DIAS_SEM_VISITA = 7;
     function diasDesdeUltimaVisita(l) {
         const dd = diasDaLoja(l);
-        const validas = visitas.filter(v => v.lojaId === l.id && !v.semVisita && !v.extra && dd.includes(new Date(v.data + 'T12:00:00').getDay()));
+        const validas = visitas.filter(v => v.lojaId === l.id && !v.semVisita && !v.extra);   // inclui fora da rota
         if (!validas.length) return null;
         const ult = validas.sort((x, y) => (y.data + y.hora).localeCompare(x.data + x.hora))[0];
         return -diasAte(ult.data);
@@ -2088,6 +2234,7 @@ document.addEventListener('error', (e) => {
         const previstas = new Set([
             ...lojas.filter(l => diasDaLoja(l).includes(dia) && !visitas.some(v => v.lojaId === l.id && v.data === hoje && v.adiadaPara)).map(l => l.id),
             ...visitas.filter(v => v.extra && v.data === hoje).map(v => v.lojaId),
+            ...visitas.filter(v => v.foraRota && !v.semVisita && v.data === hoje).map(v => v.lojaId),
         ]);
         if (!previstas.size) return;
         const feitas = new Set(visitas.filter(v => v.data === hoje && !v.semVisita && !v.extra).map(v => v.lojaId));
@@ -2099,7 +2246,12 @@ document.addEventListener('error', (e) => {
         const id = uid + '_' + hoje;
         try {
             const ref = doc(db, 'rotasConcluidas', id);
-            if ((await getDoc(ref)).exists()) return;   // já avisado hoje
+            const ja = await getDoc(ref);
+            if (ja.exists()) {   // já avisado hoje: só atualiza os totais (ex.: visita fora da rota depois), sem avisar de novo
+                const d0 = ja.data();
+                if (d0.total !== previstas.size || d0.feitas !== feitas.size) await setDoc(ref, { total: previstas.size, feitas: feitas.size }, { merge: true });
+                return;
+            }
             const agora = new Date(), hora = `${String(agora.getHours()).padStart(2, '0')}:${String(agora.getMinutes()).padStart(2, '0')}`;
             await setDoc(ref, { promotorUid: uid, promotorNome: nomeDoPromotor(), agenciaUid: ag.agenciaUid, agenciaEmail: (ag.agenciaEmail || '').toLowerCase(), data: hoje, hora, total: previstas.size, feitas: feitas.size, criadoEm: serverTimestamp() });
             notificarRotaConcluida(id);
@@ -2340,6 +2492,7 @@ document.addEventListener('error', (e) => {
     }
     window.addEventListener('online', atualizarFaixaConexao);
     window.addEventListener('offline', atualizarFaixaConexao);
+    window.addEventListener('online', () => { pdvFila.forEach(i => { i.erro = false; }); pdvFilaIndicador(); pdvProcessarFila(); codigosPendentesEnviar(); });
 
     // Status do modo offline (service worker + arquivos guardados no aparelho), mostrado em Configurações
     async function atualizarStatusOffline() {
@@ -2360,11 +2513,14 @@ document.addEventListener('error', (e) => {
     // Service worker: guarda o app no aparelho para abrir e funcionar sem internet
     const HOSTS_CACHE = ['cdn.tailwindcss.com', 'unpkg.com', 'www.gstatic.com', 'fonts.googleapis.com', 'fonts.gstatic.com', 'raw.githubusercontent.com'];
     async function aquecerCache(forcar) {
-        if (!forcar && localStorage.getItem('sw_aquecido') === '1') return;
+        // aquece de novo a cada versao do app (arquivo novo nao fica fora do aparelho)
+        const chave = 'sw_aquecido_' + VERSAO_APP;
+        if (!forcar && localStorage.getItem(chave) === '1') return;
         const nomes = [location.href, ...performance.getEntriesByType('resource').map(r => r.name)];
         const urls = [...new Set(nomes)].filter(u => { try { const x = new URL(u); return x.origin === location.origin || HOSTS_CACHE.includes(x.hostname); } catch (_) { return false; } });
         await Promise.all(urls.map(u => fetch(u).catch(() => fetch(u, { mode: 'no-cors' }).catch(() => {}))));
-        localStorage.setItem('sw_aquecido', '1');
+        localStorage.setItem(chave, '1');
+        localStorage.removeItem('sw_aquecido');
     }
     function registrarSW() {
         if (!('serviceWorker' in navigator)) return;
@@ -2647,7 +2803,7 @@ document.addEventListener('error', (e) => {
         const vencem = produtos.filter(p => p.data === hoje);
         const linhas = [
             `Resumo do dia ${fmtBR(hoje)} · ${userInfo && userInfo.displayName ? userInfo.displayName : 'Promotor'}`,
-            `Visitas: ${feitasNaRota} de ${ativas.length} previstas` + (semHoje.size ? ` (${semHoje.size} sem visita)` : ''),
+            `Visitas: ${feitasNaRota} de ${ativas.length} previstas` + (semHoje.size ? ` (${semHoje.size} sem visita)` : '') + (() => { const fr = new Set(visitas.filter(v => v.data === hoje && v.foraRota && !v.semVisita).map(v => v.lojaId)).size; return fr ? ` (${fr} fora da rota)` : ''; })(),
             `Vencimentos de hoje: ${vencem.length} produto(s)`,
         ];
         vencem.slice(0, 15).forEach(p => {
@@ -2710,8 +2866,10 @@ document.addEventListener('error', (e) => {
         const dia = new Date(iso + 'T12:00:00').getDay();
         const base = lojas.filter(l => diasDaLoja(l).includes(dia));
         const extras = visitas.filter(v => v.extra && v.data === iso).map(v => lojas.find(l => l.id === v.lojaId)).filter(Boolean);
+        // loja visitada fora da rota do dia entra na rota daquele dia (visitada)
+        const foraRota = visitas.filter(v => v.foraRota && !v.semVisita && v.data === iso).map(v => lojas.find(l => l.id === v.lojaId)).filter(Boolean);
         const ids = new Set(base.map(l => l.id));
-        return [...base, ...extras.filter(l => !ids.has(l.id))];
+        return [...base, ...[...extras, ...foraRota].filter(l => !ids.has(l.id) && ids.add(l.id))];
     }
     // Adiar visita: a loja fica sem visita hoje e aparece no dia escolhido (seg a sáb da mesma semana)
     function adiarAbrir(lojaId) {
@@ -3085,8 +3243,8 @@ document.addEventListener('error', (e) => {
             ${(() => {
                 const i = infoDiaLoja(l);
                 const dd = diasDaLoja(l);
-                // só conta visita feita em dia de atendimento da loja
-                const validas = visitas.filter(v => v.lojaId === l.id && !v.semVisita && !v.extra && dd.includes(new Date(v.data + 'T12:00:00').getDay()))
+                // conta tambem visita fora da rota do dia
+                const validas = visitas.filter(v => v.lojaId === l.id && !v.semVisita && !v.extra)
                     .sort((x, y) => (y.data + y.hora).localeCompare(x.data + x.hora));
                 const ult = validas[0];
                 const ultTxt = ult ? `Última visita: <b class="text-white">${dataBR(ult.data)} às ${ult.hora}</b>` : 'Nenhuma visita registrada';
@@ -3447,10 +3605,12 @@ ${(!l.endereco || enderecoEditando === l.id) ? `
             return marca === 'todas' || (l.marcas || []).some(m => m.nome === marca);
         };
         const marcaOk = (nome) => marca === 'todas' || nome === marca;
-        const visitasR = visitas.filter(v => dentro(v.data) && lojaDaMarca(v.lojaId))
+        const visitasSemDuplicar = [...visitas.filter(v => dentro(v.data) && lojaDaMarca(v.lojaId))
             .sort((x, y) => (x.data + (x.hora || '')).localeCompare(y.data + (y.hora || '')))
+            .reduce((m, v) => { const k = v.data + '|' + v.lojaId + '|' + (v.semVisita ? 'sem' : v.extra ? 'extra' : 'visita'); if (!m.has(k)) m.set(k, v); return m; }, new Map()).values()];
+        const visitasR = visitasSemDuplicar
             .map(v => ({ data: dataBR(v.data), hora: v.hora || '', loja: nomeLoja(v.lojaId),
-                situacao: v.semVisita ? ('Sem visita' + (v.motivo ? ': ' + v.motivo : '')) : (v.extra ? 'Visita extra' : 'Visitada') }));
+                situacao: v.semVisita ? ('Sem visita' + (v.motivo ? ': ' + v.motivo : '')) : (v.extra ? 'Visita extra' : (v.foraRota ? 'Visitada (fora da rota)' : 'Visitada')) }));
         const produtosR = produtos.filter(p => {
             const criado = p.criadoEm && p.criadoEm.toDate ? isoLocal(p.criadoEm.toDate()) : null;
             return dentro(criado) && marcaOk(marcaDoProduto(p) || '');
@@ -3707,7 +3867,7 @@ ${(!l.endereco || enderecoEditando === l.id) ? `
         const n = notifEstado();
         return `
             <h2 class="text-amber-500 font-black italic uppercase text-lg mb-2">Minha Conta</h2>
-            <p class="text-[11px] font-bold text-white mb-4">Visitas hoje: ${(() => { const hoje = isoLocal(new Date()), dia = new Date().getDay(); const previstas = previstasDoDia(hoje).filter(l => !visitas.some(v => v.lojaId === l.id && v.data === hoje && v.semVisita)); return new Set(visitas.filter(v => v.data === hoje && previstas.some(l => l.id === v.lojaId)).map(v => v.lojaId)).size; })()} de ${lojas.filter(l => diasDaLoja(l).includes(new Date().getDay())).length} previstas</p>
+            <p class="text-[11px] font-bold text-white mb-4">Visitas hoje: ${(() => { const hoje = isoLocal(new Date()); const previstas = previstasDoDia(hoje).filter(l => !visitas.some(v => v.lojaId === l.id && v.data === hoje && v.semVisita)); const feitas = previstas.filter(l => visitas.some(v => v.lojaId === l.id && v.data === hoje && !v.semVisita && !v.extra)).length; return feitas + ' de ' + previstas.length; })()} previstas</p>
             <p class="text-[11px] text-gray-400 mb-4">${(() => { const mes = isoLocal(new Date()).slice(0, 7); const n = vencidos.filter(v => (v.dataRetirada || '').startsWith(mes)).length; return `${n} ${n === 1 ? 'retirada' : 'retiradas'} neste mês`; })()}</p>
             ${htmlPlano()}
             ${jaInstalado() ? '' : `<button data-act="instalarApp" class="card-app p-4 mb-4 w-full text-left block"><div class="text-[9px] text-gray-500 font-black uppercase mb-1">Aplicativo</div><p class="text-[12px] text-gray-300">Instale o Promotor Ajudante na tela inicial do celular.</p></button>`}
@@ -4067,7 +4227,7 @@ ${(!l.endereco || enderecoEditando === l.id) ? `
             if (cod) registrarNomeCodigo(cod, { nome: dados.nome, setor: dados.setor, marcaNome });
             const voltar = (view.origem || view.preLoja) ? { lojaId: lojaId, marcaId: (lojaId === view.origem ? view.origemMarca : null) } : null;
             if (view.prod) { updateDoc(refProd(view.prod), dados).catch(erroDb); registrarVisitaAuto(lojaId); }
-            else addDoc(colProd(), { ...dados, criadoEm: serverTimestamp() }).then(r => { ultimoRegistro = { colecao: 'produtos', id: r.id, nome: dados.nome }; registrarVisitaAuto(lojaId); }).catch(erroDb);
+            else { addDoc(colProd(), { ...dados, criadoEm: serverTimestamp() }).then(r => { ultimoRegistro = { colecao: 'produtos', id: r.id, nome: dados.nome }; }).catch(erroDb); registrarVisitaAuto(lojaId); }
             if (voltar) ir('l', voltar); else ir('h');
         },
         authEntrar: () => { if (modoCriar) acoes.authModo(); else abaLogin('entrar'); },
@@ -4193,6 +4353,7 @@ ${(!l.endereco || enderecoEditando === l.id) ? `
         visitaRegistrar: (d) => { if (navigator.vibrate) navigator.vibrate(30); visitaRegistrar(d.id); },
         desfazerVisitaHoje: (d) => desfazerVisitaHoje(d.id),
         notasAbrir: () => notasAbrir(), notasFechar: () => notasFechar(), notasSalvar: () => notasSalvar(),
+        notasEditar: (d) => notasEditar(d.id), notasExcluir: (d) => notasExcluir(d.id),
         semVisitaAbrir: (d) => semVisitaAbrir(d.id), semVisitaSalvar: () => semVisitaSalvar(), svFechar: () => svFechar(),
         superioresAbrir: () => superioresAbrir(),
         superioresFechar: () => superioresFechar(),
@@ -5608,9 +5769,17 @@ ${(!l.endereco || enderecoEditando === l.id) ? `
         app = initializeApp(cfg);
         // App Check: envia uma prova de que a requisição vem do app (reCAPTCHA Enterprise).
         // Chave do site é pública. No console, deixar o Firestore em "Monitorar" até validar.
-        try {
-            initializeAppCheck(app, { provider: new ReCaptchaEnterpriseProvider('6LcP7h8uAAAAAEiq9TNzUbJVIsWf9t4R_lIbhv2h'), isTokenAutoRefreshEnabled: true });
-        } catch (e) { console.warn('App Check indisponível:', e); }
+        // Sem internet na abertura, NAO inicia (o token exige rede e travava o app offline);
+        // inicia sozinho quando a conexao voltar.
+        let appCheckIniciado = false;
+        const iniciarAppCheck = () => {
+            if (appCheckIniciado) return; appCheckIniciado = true;
+            try {
+                initializeAppCheck(app, { provider: new ReCaptchaEnterpriseProvider('6LcP7h8uAAAAAEiq9TNzUbJVIsWf9t4R_lIbhv2h'), isTokenAutoRefreshEnabled: true });
+            } catch (e) { console.warn('App Check indisponível:', e); }
+        };
+        if (navigator.onLine) iniciarAppCheck();
+        else window.addEventListener('online', iniciarAppCheck, { once: true });
         auth = getAuth(app);
         try {
             db = initializeFirestore(app, { localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager() }) });
