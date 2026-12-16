@@ -17,7 +17,7 @@ document.addEventListener('error', (e) => {
         from "https://www.gstatic.com/firebasejs/10.14.1/firebase-messaging.js";
 
     /* ================= utilidades ================= */
-    const VERSAO_APP = 'v88';
+    const VERSAO_APP = 'v89';
     if (screen.orientation && screen.orientation.lock) screen.orientation.lock('portrait').catch(() => {});
     document.addEventListener('gesturestart', (e) => e.preventDefault());   // iOS: sem zoom de pinca no app
     const elVersao = document.getElementById('versao-login'); if (elVersao) elVersao.textContent = VERSAO_APP;
@@ -2553,10 +2553,10 @@ document.addEventListener('error', (e) => {
             div.querySelector('button').onclick = () => location.reload();
             document.body.appendChild(div);
         });
-        navigator.serviceWorker.addEventListener('message', (e) => { if (e.data === 'sw-ativo-v1') aquecerCache(true); });
+        navigator.serviceWorker.addEventListener('message', (e) => { if (e.data === 'sw-ativo-v1' && navigator.onLine) setTimeout(() => aquecerCache(true), 4000); });
         navigator.serviceWorker.register('firebase-messaging-sw.js')
             .then(() => navigator.serviceWorker.ready)
-            .then(() => { if (navigator.serviceWorker.controller) aquecerCache(false); })
+            .then(() => { if (navigator.serviceWorker.controller && navigator.onLine) setTimeout(() => aquecerCache(false), 4000); })
             .catch(e => console.warn('SW:', e));
     }
 
@@ -2604,12 +2604,17 @@ document.addEventListener('error', (e) => {
     }
 
     // Redesenha após mudanças vindas do banco, sem atrapalhar formulários abertos
+    let atualizarAgendado = false;
     function atualizar() {
         if (!uid) return;
         verificarVencidos();
         if (view.tab === 'p' || view.tab === 'c' || view.tab === 'v' || view.tab === 'cap' || view.tab === 'convite') return;
         if (document.activeElement && document.activeElement.id === 'busca') { atualizarBusca(); return; }
-        desenhar(false);
+        // Na abertura chegam vários snapshots seguidos (lojas/produtos/vencidos):
+        // junta tudo num redesenho só em vez de redesenhar a tela várias vezes.
+        if (atualizarAgendado) return;
+        atualizarAgendado = true;
+        requestAnimationFrame(() => { atualizarAgendado = false; if (uid) desenhar(false); });
     }
 
     function desenhar(topo) {
@@ -5703,7 +5708,11 @@ ${(!l.endereco || enderecoEditando === l.id) ? `
         const criada = user.metadata && user.metadata.creationTime ? new Date(user.metadata.creationTime) : null;
         criadaEm = criada;
         contaAntiga = false;   // todos seguem a regra de teste de 60 dias (contas antigas entram pela migração)
-        perfilAcesso = {}; appAberto = false;
+        // Acesso guardado da última abertura: abre na hora (principalmente sem
+        // internet, sem esperar o Firestore responder); o snapshot do perfil
+        // confirma ou corrige logo em seguida (se venceu/revogou, fecha).
+        try { perfilAcesso = JSON.parse(localStorage.getItem('acesso_' + uid) || '{}') || {}; } catch (_) { perfilAcesso = {}; }
+        appAberto = false;
         setDoc(doc(db, 'users', uid), { nome: user.displayName || '', email: user.email || '' }, { merge: true }).catch(() => {});
         prontoProd = false;
         unsubs.push(onSnapshot(query(colLojas(), orderBy('ordem')), { includeMetadataChanges: true }, (snap) => {
@@ -5720,6 +5729,7 @@ ${(!l.endereco || enderecoEditando === l.id) ? `
         }, erroDb));
         unsubs.push(onSnapshot(doc(db, 'users', uid), (snap) => {
             perfilAcesso = snap.exists() ? snap.data() : {};
+            try { localStorage.setItem('acesso_' + uid, JSON.stringify({ gratis: perfilAcesso.gratis === true, plano: perfilAcesso.plano || null, acessoAte: perfilAcesso.acessoAte || null })); } catch (_) {}
             const d = snap.exists() ? snap.data().diasAviso : null;
             // se a conta ainda não tem a escolha gravada, grava a que aparece na tela para o servidor usar a mesma
             if (snap.exists() && !snap.metadata.hasPendingWrites && !Array.isArray(d) && !diasSalvos) { diasSalvos = true; setDoc(doc(db, 'users', uid), { diasAviso }, { merge: true }).catch(() => {}); }
@@ -5765,7 +5775,7 @@ ${(!l.endereco || enderecoEditando === l.id) ? `
             atualizar();
         }, (e) => { vencErro = e.code || 'erro'; console.warn('vencidos:', e); atualizar(); }));
         atualizarFaixaConexao();
-        if (contaAntiga) aplicarAcesso();   // conta antiga: abre na hora; as novas esperam o perfil carregar
+        if (acessoLiberado()) aplicarAcesso();   // abre já com o acesso guardado; sem acesso guardado, espera o perfil (sem piscar a tela de pagamento)
     }
     function aoSair() {
         benPararListeners();
@@ -5804,13 +5814,20 @@ ${(!l.endereco || enderecoEditando === l.id) ? `
             console.warn('Cache offline indisponível:', e);
             db = initializeFirestore(app, {});
         }
-        try {
-            msgOk = await isSupported() && 'Notification' in window && 'serviceWorker' in navigator;
-            if (msgOk) {
-                messaging = getMessaging(app);
-                onMessage(messaging, (p) => { const n = p.notification || {}; aviso(esc(n.body || ''), { titulo: n.title || 'PROMOTOR AJUDANTE', soConfirmar: true }); });
-            }
-        } catch (e) { msgOk = false; console.warn(e); }
+        // Notificações fora do caminho de abertura: o isSupported() aguardado
+        // aqui segurava o onAuthStateChanged (splash demorava, pior offline).
+        const iniciarMessaging = async () => {
+            try {
+                msgOk = await isSupported() && 'Notification' in window && 'serviceWorker' in navigator;
+                if (msgOk) {
+                    messaging = getMessaging(app);
+                    onMessage(messaging, (p) => { const n = p.notification || {}; aviso(esc(n.body || ''), { titulo: n.title || 'PROMOTOR AJUDANTE', soConfirmar: true }); });
+                    if (appAberto && Notification.permission === 'granted') ativarNotificacoes(true);
+                }
+            } catch (e) { msgOk = false; console.warn(e); }
+        };
+        if (window.requestIdleCallback) requestIdleCallback(iniciarMessaging, { timeout: 3000 });
+        else setTimeout(iniciarMessaging, 1500);
     /* ---- escolha de perfil: promotor ou agência (antes do login) ---- */
     const URL_PERFIL = { promotor: 'https://promotor-ajudante.vercel.app', agencia: 'https://agencia-ajudante.vercel.app' };
     function fecharEscolhaPerfil() { const o = document.getElementById('escolha-perfil'); if (o) { o.classList.add('hidden'); o.classList.remove('flex'); } }
