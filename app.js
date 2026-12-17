@@ -17,7 +17,7 @@ document.addEventListener('error', (e) => {
         from "https://www.gstatic.com/firebasejs/10.14.1/firebase-messaging.js";
 
     /* ================= utilidades ================= */
-    const VERSAO_APP = 'v89';
+    const VERSAO_APP = 'v90';
     if (screen.orientation && screen.orientation.lock) screen.orientation.lock('portrait').catch(() => {});
     document.addEventListener('gesturestart', (e) => e.preventDefault());   // iOS: sem zoom de pinca no app
     const elVersao = document.getElementById('versao-login'); if (elVersao) elVersao.textContent = VERSAO_APP;
@@ -410,6 +410,7 @@ document.addEventListener('error', (e) => {
         $('#pdv-nome').value = temNome ? userInfo.displayName : '';
         pdv.blob = null;
         $('#pdv-share').classList.add('invisible');
+        pdvFilaIndicador();
         logoParaMarca();
         await pdvIniciarCamera();
     }
@@ -467,11 +468,14 @@ document.addEventListener('error', (e) => {
         const box = $('#pdv'); box.classList.add('hidden'); box.classList.remove('flex');
         // fechar no X/voltar nao cancela nada da fila: limpa erro/espera e retoma o envio em segundo plano
         pdvFila.forEach(i => { i.erro = false; i.aguardandoRetry = 0; });
-        pdvFilaIndicador();
+        pdvFilaIndicador();   // fora da camera, o indicador global e o unico aviso da fila
         pdvProcessarFila();
-        if (pdvFila.length) toast(navigator.onLine
-            ? 'Enviando ' + pdvFila.length + ' foto(s) em segundo plano… pode usar o app.'
-            : pdvFila.length + ' foto(s) guardada(s) no app. Envia quando a internet voltar.');
+        // visita pendente de desfazer nao some ao fechar: vira a tarja de fora pelo tempo que resta
+        if (pdvAvisoVisita) {
+            const v = pdvAvisoVisita; pdvAvisoVisita = null; clearTimeout(v.timer);
+            const resta = v.expiraEm - Date.now();
+            if (resta > 500) tarjaDesfazer(v.texto, v.desfazer, resta);
+        }
     }
     // Correção de rotação da câmera no app: o quadro do vídeo pode vir deitado
     // (sensor na horizontal) mesmo com o aparelho em outra posição. Se o formato
@@ -603,6 +607,28 @@ document.addEventListener('error', (e) => {
     let pdvPrazoAberto = false;
     // fila de uploads da foto PDV: uma por vez, em segundo plano, sem travar a câmera
     const pdvFila = []; let pdvEnviando = false, pdvSalvasLote = 0;
+    // aviso unico da camera (opcao 1): envio da fila + visita registrada + DESFAZER
+    // num so retangulo no topo da camera, longe do botao de fotografar
+    let pdvAvisoVisita = null;   // { texto, desfazer, timer, expiraEm }
+    const pdvCameraAberta = () => { const b = $('#pdv'); return !!b && !b.classList.contains('hidden'); };
+    function pdvAvisoRender() {
+        const el = document.getElementById('pdv-fila');
+        if (!el) return;
+        const falhas = pdvFila.filter(i => i.erro).length, pend = pdvFila.length - falhas;
+        const mostrar = pdvCameraAberta() && (pdvFila.length || pdvAvisoVisita);
+        if (!mostrar) { el.className = 'hidden'; el.innerHTML = ''; return; }
+        const linhaFila = pdvFila.length
+            ? `<button data-act="pdvFilaTentarDeNovo" class="block w-full text-center text-[11px] font-black uppercase ${falhas ? 'text-red-400' : 'text-amber-500'}">${falhas ? `⚠ ${falhas} foto(s) não enviada(s) — toque para tentar de novo` : !navigator.onLine ? `⏳ ${pend} foto(s) aguardando internet — ficam guardadas no app` : `⏳ Enviando ${pend} foto(s)… pode continuar fotografando`}</button>`
+            : '';
+        const linhaVisita = pdvAvisoVisita
+            ? `<div class="flex items-center justify-center gap-2 text-center text-[12px] text-white ${linhaFila ? 'mt-1' : ''}"><span>${pdvAvisoVisita.texto}</span><button id="pdv-aviso-desfazer" class="text-amber-500 font-black uppercase text-[11px] whitespace-nowrap">Desfazer</button></div>`
+            : '';
+        el.innerHTML = linhaFila + linhaVisita;
+        el.className = 'absolute top-2 left-2 right-2 rounded-xl px-3 py-2 shadow-lg bg-gray-900/95 border ' + (falhas ? 'border-red-700' : 'border-amber-500/60');
+        el.style.zIndex = '5';
+        const bd = document.getElementById('pdv-aviso-desfazer');
+        if (bd) bd.onclick = () => { const v = pdvAvisoVisita; pdvAvisoVisita = null; if (v) { clearTimeout(v.timer); pdvAvisoRender(); v.desfazer(); } };
+    }
     // fila guardada no aparelho (IndexedDB): fechar a camera, usar o app ou
     // ate reabrir o app nao perde foto pendente; retoma sozinha no login
     function pdvFilaDb() {
@@ -631,15 +657,8 @@ document.addEventListener('error', (e) => {
     }
     function pdvFilaIndicador() {
         const falhas = pdvFila.filter(i => i.erro).length, pend = pdvFila.length - falhas;
-        const cameraAberta = !$('#pdv').classList.contains('hidden');
-        const el = document.getElementById('pdv-fila');
-        if (el) {
-            el.classList.toggle('hidden', !pdvFila.length);
-            if (pdvFila.length) {
-                el.textContent = falhas ? `⚠ ${falhas} foto(s) não enviada(s) — toque para tentar de novo` : !navigator.onLine ? `⏳ ${pend} foto(s) aguardando internet — ficam guardadas no app` : `⏳ Enviando ${pend} foto(s)… pode continuar fotografando`;
-                el.className = 'w-full max-w-sm text-center text-[11px] font-black uppercase rounded-xl px-3 py-2 ' + (falhas ? 'bg-red-950 text-red-400 border border-red-700' : 'bg-gray-900 text-amber-500 border border-amber-500/50');
-            }
-        }
+        const cameraAberta = pdvCameraAberta();
+        pdvAvisoRender();   // dentro da camera: so o retangulo unico do topo
         const g = document.getElementById('pdv-fila-global');
         if (g) {
             g.classList.toggle('hidden', !pdvFila.length || cameraAberta);
@@ -683,7 +702,7 @@ document.addEventListener('error', (e) => {
             }
         } finally {
             pdvEnviando = false; pdvFilaIndicador();
-            if (pdvSalvasLote && !pdvFila.some(i => !i.erro)) { toast(pdvSalvasLote > 1 ? pdvSalvasLote + ' fotos salvas no card Foto PDV.' : 'Foto salva no card Foto PDV.'); pdvSalvasLote = 0; }
+            if (pdvSalvasLote && !pdvFila.some(i => !i.erro)) { if (!pdvCameraAberta()) toast(pdvSalvasLote > 1 ? pdvSalvasLote + ' fotos salvas no card Foto PDV.' : 'Foto salva no card Foto PDV.'); pdvSalvasLote = 0; }
             if (pdvFila.some(i => i.erro) && $('#pdv').classList.contains('hidden')) toast('Uma foto PDV ainda não foi enviada. Ela ficou guardada no app — toque no aviso vermelho embaixo para tentar de novo.');
         }
     }
@@ -1016,7 +1035,7 @@ document.addEventListener('error', (e) => {
         const lojaAtual = ($('#pl') && $('#pl').value) || '';
         const hoje = isoLocal(new Date());
         const ehVencido = view.tab === 'v';
-        const datas = new Set();
+        const candidatos = [];
         produtos.forEach(pr => {
             if (!pr.data) return;
             // No cadastro de vencido: só datas entre 5 dias antes e 3 dias depois de hoje
@@ -1025,13 +1044,24 @@ document.addEventListener('error', (e) => {
             if (lojaAtual && pr.lojaId === lojaAtual) return;
             const mesmoCodigo = cod && pr.codigo === cod;
             const mesmoNome = nome && norm(pr.nome) === norm(nome);
-            if (mesmoCodigo || mesmoNome) datas.add(pr.data);
+            if (mesmoCodigo || mesmoNome) candidatos.push(pr);
         });
-        const lista = [...datas].sort().slice(0, ehVencido ? 3 : 8);
+        // Cadastro de produto: so as 3 ultimas datas registradas (pelo cadastro mais
+        // recente do mesmo produto em outra loja), exibidas em ordem cronologica.
+        // Vencido mantem a janela acima e as 3 datas mais proximas.
+        let lista;
+        if (ehVencido) lista = [...new Set(candidatos.map(pr => pr.data))].sort().slice(0, 3);
+        else {
+            const recencia = (pr) => (pr.criadoEm && pr.criadoEm.toMillis) ? pr.criadoEm.toMillis() : 0;
+            const vistas = new Set(); lista = [];
+            candidatos.sort((a, b) => recencia(b) - recencia(a) || String(b.data).localeCompare(String(a.data)))
+                .forEach(pr => { if (!vistas.has(pr.data) && lista.length < 3) { vistas.add(pr.data); lista.push(pr.data); } });
+            lista.sort();
+        }
         if (!lista.length) { box.innerHTML = ''; return; }
         const escolhida = $('#pd') ? $('#pd').value : '';
         box.innerHTML = `<div class="text-[9px] font-black text-amber-500 uppercase ml-2 mb-2">Sugestões de data:</div>
-            <div class="flex flex-wrap gap-2">${lista.map(d => `<button type="button" data-act="usarDataSugerida" data-data="${esc(d)}" class="flex items-center gap-2 px-4 py-2.5 rounded-full border ${d === escolhida ? 'bg-amber-500 border-amber-500 text-gray-950' : 'border-amber-500 text-amber-500'} text-[13px] font-black"><i data-lucide="calendar" class="w-4 h-4"></i>${fmt(d)}</button>`).join('')}</div>
+            <div class="flex flex-nowrap gap-1.5">${lista.map(d => `<button type="button" data-act="usarDataSugerida" data-data="${esc(d)}" aria-label="Usar data ${fmt(d)}" class="px-2.5 py-1.5 rounded-full border whitespace-nowrap ${d === escolhida ? 'bg-amber-500 border-amber-500 text-gray-950' : 'border-amber-500/70 text-amber-500'} text-[11px] font-black">${d.slice(8, 10)}/${d.slice(5, 7)}/${d.slice(2, 4)}</button>`).join('')}</div>
             <p class="text-[10px] text-gray-500 ml-2 mt-2">Toque numa data pra preencher</p>`;
         (window.lucide && lucide.createIcons());
     }
@@ -3787,6 +3817,15 @@ ${(!l.endereco || enderecoEditando === l.id) ? `
     // ---- Visita: tarja que aparece por alguns segundos com a opção Desfazer ----
     // duracaoMs: visita automática (que o usuário não pediu) fica 10s; visita manual 5s.
     function tarjaDesfazer(texto, desfazer, duracaoMs) {
+        // com a camera PDV aberta, a visita entra no retangulo unico do topo
+        // (sem tarja embaixo cobrindo o botao de fotografar)
+        if (pdvCameraAberta()) {
+            if (pdvAvisoVisita) clearTimeout(pdvAvisoVisita.timer);
+            const dur = duracaoMs || 5000;
+            pdvAvisoVisita = { texto, desfazer, expiraEm: Date.now() + dur, timer: setTimeout(() => { pdvAvisoVisita = null; pdvAvisoRender(); }, dur) };
+            pdvAvisoRender();
+            return;
+        }
         document.getElementById('tarja-app')?.remove();
         const t = document.createElement('div');
         t.id = 'tarja-app';
