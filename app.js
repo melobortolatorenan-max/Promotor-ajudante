@@ -17,7 +17,7 @@ document.addEventListener('error', (e) => {
         from "https://www.gstatic.com/firebasejs/10.14.1/firebase-messaging.js";
 
     /* ================= utilidades ================= */
-    const VERSAO_APP = 'v90';
+    const VERSAO_APP = 'v91';
     if (screen.orientation && screen.orientation.lock) screen.orientation.lock('portrait').catch(() => {});
     document.addEventListener('gesturestart', (e) => e.preventDefault());   // iOS: sem zoom de pinca no app
     const elVersao = document.getElementById('versao-login'); if (elVersao) elVersao.textContent = VERSAO_APP;
@@ -112,14 +112,54 @@ document.addEventListener('error', (e) => {
     function pdvLojaConfirmar() {
         const l = lojas.find(x => x.id === pdvSelecionada); if (!l) return;
         pdvLoja = { lojaId: l.id, nome: l.nome, ts: Date.now() };
+        pdvMarca = null; pdvMarcaFecharLista();
         const depois = pdvDepois;
         pdvDepois = null; pdvSelecionada = null;
         pdvListaFechar();
         if (depois) depois();
     }
 
-    /* ---- foto PDV: foto com data, hora, nome e marca d'água ---- */
-    const pdv = { stream: null, blob: null, nomeArq: '' };
+
+    /* ---- marca da foto PDV: seletor fixo acima do shutter (opcao B) ---- */
+    let pdvMarca = null;
+    const pdvMarcasLoja = () => { const l = pdvLoja ? lojas.find(x => x.id === pdvLoja.lojaId) : null; return l ? (l.marcas || []).filter(m => m && String(m.nome || '').trim()) : []; };
+    function pdvMarcaRender() {
+        const btn = document.getElementById('pdv-marca-btn'), rot = document.getElementById('pdv-marca-rotulo'), lojaEl = document.getElementById('pdv-loja-atual');
+        if (lojaEl) lojaEl.textContent = pdvLoja && pdvLoja.nome ? pdvLoja.nome : 'Foto PDV';
+        if (!btn || !rot) return;
+        const marcas = pdvMarcasLoja();
+        if (pdvMarca && !marcas.some(m => m.id === pdvMarca.id)) pdvMarca = null;
+        if (!pdvMarca && marcas.length === 1) pdvMarca = { id: marcas[0].id, nome: String(marcas[0].nome).trim() };
+        rot.textContent = pdvMarca ? 'Marca: ' + pdvMarca.nome : marcas.length ? 'Marca: selecionar' : 'Sem marca cadastrada nesta loja';
+        btn.classList.toggle('border-amber-500', !!pdvMarca);
+        btn.classList.toggle('border-gray-500', !pdvMarca);
+        const lista = document.getElementById('pdv-marca-lista');
+        btn.setAttribute('aria-expanded', lista && !lista.classList.contains('hidden') ? 'true' : 'false');
+    }
+    function pdvMarcaFecharLista() { const l = document.getElementById('pdv-marca-lista'); if (l) { l.classList.add('hidden'); l.innerHTML = ''; } pdvMarcaRender(); }
+    function pdvMarcaAbrir() {
+        const lista = document.getElementById('pdv-marca-lista'); if (!lista) return;
+        if (!lista.classList.contains('hidden')) return pdvMarcaFecharLista();
+        const marcas = pdvMarcasLoja();
+        lista.innerHTML = marcas.length
+            ? marcas.map(m => `<button data-act="pdvMarcaEscolher" data-id="${esc(m.id)}" role="option" aria-selected="${pdvMarca && pdvMarca.id === m.id ? 'true' : 'false'}" class="w-full px-3 py-3 rounded-xl text-left text-[12px] font-black ${pdvMarca && pdvMarca.id === m.id ? 'bg-amber-500 text-black' : 'text-white hover:bg-white/10'}">${esc(String(m.nome).trim())}</button>`).join('')
+            : '<p class="px-3 py-3 text-[11px] text-gray-400">Nenhuma marca cadastrada nesta loja.</p>';
+        lista.classList.remove('hidden'); pdvMarcaRender();
+    }
+    function pdvMarcaEscolher(id) {
+        const m = pdvMarcasLoja().find(x => x.id === id); if (!m) return;
+        pdvMarca = { id: m.id, nome: String(m.nome).trim() };
+        pdvMarcaFecharLista();
+    }
+    const pdvDataHoraLegenda = (ts) => { const d = new Date(ts || Date.now()); return d.toLocaleDateString('pt-BR') + ' ' + String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0'); };
+    function pdvLegendaFoto(f) {
+        if (f && f.legenda) return f.legenda;
+        const partes = [f && f.marcaNome, f && f.lojaNome, (f && f.promotorNome) || (userInfo && userInfo.displayName), pdvDataHoraLegenda(f && f.criadoEm)].map(x => String(x || '').trim()).filter(Boolean);
+        return partes.join(' • ');
+    }
+
+    /* ---- foto PDV: foto original; informacoes vao na legenda ao compartilhar ---- */
+    const pdv = { stream: null, blob: null, nomeArq: '', legenda: '' };
     let logoPdv = null;
     const logoParaMarca = () => { if (!logoPdv) { logoPdv = new Image(); logoPdv.src = 'logo.png'; } return logoPdv; };
     function cortarTexto(ctx, txt, max) {
@@ -408,7 +448,7 @@ document.addEventListener('error', (e) => {
         const temNome = !!(userInfo && userInfo.displayName);
         $('#pdv-nome-box').classList.toggle('hidden', temNome);
         $('#pdv-nome').value = temNome ? userInfo.displayName : '';
-        pdv.blob = null;
+        pdv.blob = null; pdv.legenda = ''; pdvMarca = null; pdvMarcaFecharLista();
         $('#pdv-share').classList.add('invisible');
         pdvFilaIndicador();
         logoParaMarca();
@@ -515,7 +555,10 @@ document.addEventListener('error', (e) => {
         if (!pdvLojaValida()) { pdvListaLojas(null); return; }   // janela de 30 min terminou: pergunta a loja de novo
         const campoNome = $('#pdv-nome-box').classList.contains('hidden') ? '' : $('#pdv-nome').value.trim();
         const nome = (campoNome || (userInfo && userInfo.displayName) || '').slice(0, 40);
-        if (!nome) return aviso('Informe seu nome para aparecer na foto.', { soConfirmar: true });
+        if (!nome) return aviso('Informe seu nome para a legenda da foto.', { soConfirmar: true });
+        const marcasFoto = pdvMarcasLoja();
+        if (marcasFoto.length > 1 && !pdvMarca) { pdvMarcaAbrir(); return aviso('Selecione a marca da foto antes de fotografar.', { soConfirmar: true }); }
+        const marcaFoto = pdvMarca ? { ...pdvMarca } : (marcasFoto.length === 1 ? { id: marcasFoto[0].id, nome: String(marcasFoto[0].nome).trim() } : null);
         const v = $('#pdv-video');
         if (!imgExt && !v.videoWidth) return;
         // congela o quadro do clique antes de esperar a localização: se o
@@ -524,7 +567,6 @@ document.addEventListener('error', (e) => {
         if (!quadro && 'createImageBitmap' in window) {
             try { quadro = await createImageBitmap(v); } catch (e) { quadro = null; }
         }
-        const local = await obterLocalizacao();
         let fonte = quadro || v, FW = quadro ? quadro.width : v.videoWidth, FH = quadro ? quadro.height : v.videoHeight;
         // foto externa (câmera nativa) já vem corrigida pelo EXIF; a do app,
         // corrige pela posição da tela registrada no clique
@@ -541,8 +583,7 @@ document.addEventListener('error', (e) => {
         ctx.drawImage(fonte, 0, 0, vw, vh);
         ctx.restore();
         if (quadro && !imgExt && quadro.close) quadro.close();
-        const lojaDaFoto = pdvLoja ? lojas.find(x => x.id === pdvLoja.lojaId) : null;
-        desenharMarca(ctx, W0, H0, nome, local, pdvLoja ? pdvLoja.nome : '', lojaDaFoto && lojaDaFoto.endereco ? lojaDaFoto.endereco : '');
+        // foto original preservada: marca/loja/promotor/data vao na legenda da mensagem, nao queimados na imagem
         // foto reduzida para 1600 px no lado maior: envia mais rápido e ocupa menos espaço
         const s = Math.min(1, 1920 / Math.max(c.width, c.height));
         const c2 = document.createElement('canvas'); c2.width = Math.round(c.width * s); c2.height = Math.round(c.height * s);
@@ -551,8 +592,10 @@ document.addEventListener('error', (e) => {
         const ag = new Date();
         const stamp = isoLocal(ag) + ' ' + String(ag.getHours()).padStart(2, '0') + '-' + String(ag.getMinutes()).padStart(2, '0') + '-' + String(ag.getSeconds()).padStart(2, '0');
         pdv.nomeArq = `Promotor Ajudante - foto pdv - ${stamp}.jpg`;
+        const criadoEm = Date.now();
+        pdv.legenda = pdvLegendaFoto({ marcaNome: marcaFoto ? marcaFoto.nome : '', lojaNome: pdvLoja ? pdvLoja.nome : '', promotorNome: nome, criadoEm });
         // salvamento em segundo plano: a câmera fica aberta e já libera a próxima foto
-        pdvEnfileirar({ blob: pdv.blob, nomeArq: pdv.nomeArq, lojaId: pdvLoja ? pdvLoja.lojaId : '', lojaNome: pdvLoja ? pdvLoja.nome : '', prazoHoras: pdvPrazoHoras(), criadoEm: Date.now() });
+        pdvEnfileirar({ blob: pdv.blob, nomeArq: pdv.nomeArq, lojaId: pdvLoja ? pdvLoja.lojaId : '', lojaNome: pdvLoja ? pdvLoja.nome : '', marcaId: marcaFoto ? marcaFoto.id : '', marcaNome: marcaFoto ? marcaFoto.nome : '', promotorNome: nome, legenda: pdv.legenda, prazoHoras: pdvPrazoHoras(), criadoEm });
         $('#pdv-share').classList.remove('invisible');
         if (navigator.vibrate) navigator.vibrate(30);
         if (pdvLoja) registrarVisitaAuto(pdvLoja.lojaId);
@@ -722,7 +765,7 @@ document.addEventListener('error', (e) => {
             const agora = item.criadoEm || Date.now();
             // mesma coleção dos planogramas (já permitida nas regras), marcada como PDV.
             // doc com o id da fila: tentar de novo (offline/fechar o app) nao duplica a foto
-            await setDoc(doc(db, 'users', item.uid || uid, 'planogramas', item.id), { tipo: 'pdv', lojaId: item.lojaId, lojaNome: item.lojaNome, nomeArq: item.nomeArq, dataUrl, criadoEm: agora, expiraEm: agora + item.prazoHoras * 3600000 });
+            await setDoc(doc(db, 'users', item.uid || uid, 'planogramas', item.id), { tipo: 'pdv', lojaId: item.lojaId, lojaNome: item.lojaNome, marcaId: item.marcaId || '', marcaNome: item.marcaNome || '', promotorNome: item.promotorNome || '', legenda: item.legenda || pdvLegendaFoto(item), nomeArq: item.nomeArq, dataUrl, criadoEm: agora, expiraEm: agora + item.prazoHoras * 3600000 });
             return true;
         } catch (e) { console.error('upload foto PDV:', e); return false; }
     }
@@ -814,7 +857,7 @@ document.addEventListener('error', (e) => {
     async function pdvFotoCompartilhar(id) {
         try { const f = pdvFotosCache.find(x => x.id === id) || (await getDoc(doc(db, 'users', uid, 'planogramas', id))).data(); if (!f) return;
             const arq = await pdvArquivoDeFoto(f);
-            if (navigator.canShare && navigator.canShare({ files: [arq] })) await navigator.share({ files: [arq], title: 'Foto PDV' });
+            if (navigator.canShare && navigator.canShare({ files: [arq] })) await navigator.share({ files: [arq], title: 'Foto PDV', text: pdvLegendaFoto(f) });
             else aviso('Este aparelho não compartilha arquivo direto. Use Salvar e compartilhe pela galeria.', { soConfirmar: true });
         } catch (e) { if (!e || e.name !== 'AbortError') erroDb(e); }
     }
@@ -823,7 +866,7 @@ document.addEventListener('error', (e) => {
     async function pdvSelEnviar() {
         const fs = pdvFotosCache.filter(f => pdvSel.has(f.id)); if (!fs.length) return;
         try { const arqs = await Promise.all(fs.map(pdvArquivoDeFoto));
-            if (navigator.canShare && navigator.canShare({ files: arqs })) { await navigator.share({ files: arqs, title: 'Fotos PDV' }); pdvSelSair(); }
+            if (navigator.canShare && navigator.canShare({ files: arqs })) { const legendas = [...new Set(fs.map(pdvLegendaFoto).filter(Boolean))]; await navigator.share({ files: arqs, title: 'Fotos PDV', text: legendas.join('\n') }); pdvSelSair(); }
             else aviso('Este aparelho não compartilha várias fotos direto. Use Salvar e compartilhe pela galeria.', { soConfirmar: true });
         } catch (e) { if (!e || e.name !== 'AbortError') erroDb(e); }
     }
@@ -836,7 +879,7 @@ document.addEventListener('error', (e) => {
         if (!pdv.blob) return;
         const arq = new File([pdv.blob], pdv.nomeArq, { type: 'image/jpeg' });
         if (navigator.canShare && navigator.canShare({ files: [arq] })) {
-            try { await navigator.share({ files: [arq], title: 'Foto PDV' }); } catch (e) { /* cancelado */ }
+            try { await navigator.share({ files: [arq], title: 'Foto PDV', text: pdv.legenda || '' }); } catch (e) { /* cancelado */ }
         }
     }
     function pdvSalvar() {
@@ -4409,7 +4452,7 @@ ${(!l.endereco || enderecoEditando === l.id) ? `
         conviteDepois: () => ir('h'),
         pdvEscolherLoja: (d) => pdvEscolherLoja(d.id),
         pdvLojaFechar: () => pdvLojaCancelar(),
-        pdvTrocarLoja: () => pdvListaLojas(null),
+        pdvTrocarLoja: () => pdvListaLojas(null), pdvMarcaAbrir: () => pdvMarcaAbrir(), pdvMarcaEscolher: (d) => pdvMarcaEscolher(d.id),
         visitaRegistrar: (d) => { if (navigator.vibrate) navigator.vibrate(30); visitaRegistrar(d.id); },
         desfazerVisitaHoje: (d) => desfazerVisitaHoje(d.id),
         notasAbrir: () => notasAbrir(), notasFechar: () => notasFechar(), notasSalvar: () => notasSalvar(),
