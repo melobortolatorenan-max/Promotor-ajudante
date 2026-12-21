@@ -17,7 +17,7 @@ document.addEventListener('error', (e) => {
         from "https://www.gstatic.com/firebasejs/10.14.1/firebase-messaging.js";
 
     /* ================= utilidades ================= */
-    const VERSAO_APP = 'v92';
+    const VERSAO_APP = 'v93';
     if (screen.orientation && screen.orientation.lock) screen.orientation.lock('portrait').catch(() => {});
     document.addEventListener('gesturestart', (e) => e.preventDefault());   // iOS: sem zoom de pinca no app
     const elVersao = document.getElementById('versao-login'); if (elVersao) elVersao.textContent = VERSAO_APP;
@@ -288,10 +288,14 @@ document.addEventListener('error', (e) => {
         camEstado[box].manter = false;
         const t = camTrack(box), caps = t && t.getCapabilities ? t.getCapabilities() : {};
         const barra = document.getElementById(box + '-cam'); if (!barra) return;
-        // PDV sempre mostra 0.6x/1x: sem zoom <1 na lente atual, tenta a ultra-wide
         const mostra = !!(caps.zoom || caps.torch || box === 'pdv');
         barra.classList.toggle('hidden', !mostra); barra.classList.toggle('flex', mostra);
-        barra.querySelectorAll('[data-z]').forEach(b => b.classList.toggle('hidden', !(caps.zoom || box === 'pdv')));
+        barra.querySelectorAll('[data-z]').forEach(b => {
+            let visivel = !!(caps.zoom || box === 'pdv');
+            if (box === 'pdv' && Number(b.dataset.z) < 1 && pdv.ultraDisponivel === false) visivel = false;
+            b.classList.toggle('hidden', !visivel);
+        });
+        if (box === 'pdv') pdvAvaliarUltra();
         barra.querySelectorAll('[data-flash]').forEach(b => b.classList.toggle('hidden', !caps.torch));
         camDestacar(box);
     }
@@ -304,14 +308,41 @@ document.addEventListener('error', (e) => {
         await t.applyConstraints({ advanced: [{ zoom: alvo }] }).catch(() => {});
         camEstado[box].zoom = z; camDestacar(box);
     }
+    // 0.6x so aparece se houver chance real: zoom <1 na lente atual ou
+    // outra camera traseira exposta. Aparelho com 1 traseira e zoom min >=1
+    // (ex.: POCO do teste) nao ve botao que nao funciona.
+    async function pdvAvaliarUltra() {
+        if (pdv.lenteUltra || pdv.avaliandoUltra) return;
+        pdv.avaliandoUltra = true;
+        try {
+            const t = camTrack('pdv'); if (!t) return;
+            const caps = t.getCapabilities ? t.getCapabilities() : {};
+            if (caps.zoom && caps.zoom.min < 0.99) { pdv.ultraDisponivel = true; return; }
+            const idAtual = t.getSettings ? t.getSettings().deviceId : null;
+            const devs = await navigator.mediaDevices.enumerateDevices();
+            const outras = devs.filter(d => d.kind === 'videoinput' && d.deviceId && d.deviceId !== idAtual
+                && !/front|frontal|selfie|user/i.test(d.label || ''));
+            // Sem zoom <1 e sem outra traseira: ainda deixa o botao para
+            // UMA tentativa com constraints relaxadas no clique. So esconde
+            // depois que essa tentativa falhar neste aparelho (persistido).
+            pdv.ultraDisponivel = outras.length > 0
+                || localStorage.getItem('pdv_06_indisponivel') !== (idAtual || '1');
+            if (!pdv.ultraDisponivel) {
+                const b = document.querySelector('#pdv-cam [data-z="0.6"]');
+                if (b) b.classList.add('hidden');
+                if (camEstado.pdv.zoom < 1) { camEstado.pdv.zoom = 1; camDestacar('pdv'); }
+            }
+        } catch (e) { /* sem enumerate: mantem botao, clique tenta e decide */ }
+        finally { pdv.avaliandoUltra = false; }
+    }
     // 0.6x: zoom minimo <1 da lente atual ou lente ultra-wide separada,
     // quando o aparelho/navegador expoe; senao avisa e fica no 1x.
-    async function pdvTrocarLente(deviceId, teste) {
+    async function pdvTrocarLente(deviceId, teste, extras) {
         if (pdv.stream) { pdv.stream.getTracks().forEach(t => t.stop()); pdv.stream = null; }
         // testando lente (0.6x): resolucao menor, para a ultra-wide nao ser recusada pelo pedido grande
         const larg = teste ? 1280 : 1920, alt = teste ? 720 : 1080;
-        const video = deviceId ? { deviceId: { exact: deviceId }, width: { ideal: larg }, height: { ideal: alt } }
-            : { facingMode: { ideal: 'environment' }, width: { ideal: larg }, height: { ideal: alt } };
+        const video = Object.assign(deviceId ? { deviceId: { exact: deviceId }, width: { ideal: larg }, height: { ideal: alt } }
+            : { facingMode: { ideal: 'environment' }, width: { ideal: larg }, height: { ideal: alt } }, extras || {});
         pdv.stream = await navigator.mediaDevices.getUserMedia({ video, audio: false });
         pdv.lenteUltra = !!deviceId;
         const v = $('#pdv-video'); v.srcObject = pdv.stream; await v.play();
@@ -320,61 +351,44 @@ document.addEventListener('error', (e) => {
         if (!teste && caps.width && caps.height) await track.applyConstraints({ width: { ideal: caps.width.max }, height: { ideal: caps.height.max } }).catch(() => {});
         camEstado.pdv.manter = true; camPrepararBotoes('pdv');
     }
-    // Diagnostico TEMPORARIO do 0.6x na tela (remover depois do teste no POCO): toque para fechar
-    function pdvDiag(linhas) {
-        let el = document.getElementById('pdv-diag');
-        if (!el) {
-            el = document.createElement('div'); el.id = 'pdv-diag';
-            el.style.cssText = 'position:fixed;left:12px;right:12px;top:12px;z-index:120;background:rgba(17,24,39,.96);border:1px solid #f59e0b;border-radius:14px;padding:12px;color:#e5e7eb;font:11px/1.5 monospace;white-space:pre-wrap;max-height:55vh;overflow:auto';
-            el.title = 'Toque para fechar';
-            el.onclick = () => el.remove();
-            document.body.appendChild(el);
-        }
-        el.textContent = 'Diagnóstico 0.6x (temporário — toque p/ fechar)\n' + linhas.join('\n');
-    }
     async function pdvZoomUltra() {
         const t = camTrack('pdv'); if (!t) return;
         const caps = t.getCapabilities ? t.getCapabilities() : {};
-        const diag = [];
-        // rota 1: zoom <1 na lente atual (camera logica), mesmo se o
-        // capabilities anunciar min 1: tenta e confere o zoom real aplicado
-        try {
-            await t.applyConstraints({ advanced: [{ zoom: 0.6 }] });
-            const zReal = t.getSettings ? t.getSettings().zoom : null;
-            diag.push(`lente atual: zoom min ${caps.zoom ? caps.zoom.min : '-'} · zoom real apos pedir 0.6: ${zReal ?? '-'}`);
-            if ((caps.zoom && caps.zoom.min < 0.99) || (zReal && zReal < 0.99)) {
-                diag.push('resultado: 0.6x na lente atual ✓');
-                pdvDiag(diag);
-                camEstado.pdv.zoom = 0.6; camDestacar('pdv'); return;
-            }
-        } catch (e) { diag.push('lente atual: zoom 0.6 recusado (' + (e && e.name || e) + ')'); }
-        // rota 2: lente ultra-wide separada. O rotulo no Android costuma ser
-        // generico ("camera2 2, facing back"), sem "ultra/wide" -- por isso
-        // testa TODA camera traseira exposta pelo deviceId exato (resolucao
-        // menor no teste) e pontua. Havendo mais de uma traseira, aceita a
-        // melhor candidata mesmo com pontuacao baixa.
+        const zoomReal = () => { const tr = camTrack('pdv'); return tr && tr.getSettings ? tr.getSettings().zoom : null; };
+        const sucesso = () => { pdv.ultraDisponivel = true; localStorage.removeItem('pdv_06_indisponivel'); camEstado.pdv.zoom = 0.6; camDestacar('pdv'); };
+        // Rota 1: zoom <1 na lente atual, do pedido exato ao relaxado
+        // (ideal/faixa/valores intermediarios) conferindo o zoom real.
+        const pedidos = [];
+        if (caps.zoom && caps.zoom.min < 0.99) pedidos.push(Math.max(caps.zoom.min, 0.6));
+        pedidos.push({ ideal: 0.6 }, { min: 0.6, ideal: 0.6 }, 0.6, 0.7, 0.8, 0.9);
+        for (const z of pedidos) {
+            try {
+                await t.applyConstraints({ advanced: [{ zoom: z }] });
+                if (zoomReal() && zoomReal() < 0.99) { sucesso(); return; }
+            } catch (e) { /* tenta proximo formato */ }
+        }
+        // Rota 2: reabrir a traseira ja pedindo zoom ideal na abertura
+        // (alguns Android so aceitam zoom <1 como constraint inicial).
         const idAtual = t.getSettings ? t.getSettings().deviceId : null;
-        const pxAtual = (caps.width && caps.height) ? caps.width.max * caps.height.max : 0;
-        let totalCameras = 0, totalTraseiras = 1;
+        try {
+            await pdvTrocarLente(idAtual, true, { zoom: { ideal: 0.6 } });
+            if (zoomReal() && zoomReal() < 0.99) { pdv.lenteUltra = false; sucesso(); return; }
+        } catch (e) { /* segue para outra lente / restaura abaixo */ }
+        // Rota 3: lente ultra-wide separada exposta por deviceId.
+        let melhor = null, totalTraseiras = 1;
         try {
             const devs = await navigator.mediaDevices.enumerateDevices();
-            const videos = devs.filter(d => d.kind === 'videoinput');
-            totalCameras = videos.length;
-            diag.push(`cameras expostas pelo navegador: ${totalCameras}`);
-            videos.forEach((d, i) => diag.push(` ${i + 1}. ${d.label || '(sem rotulo)'}${d.deviceId === idAtual ? ' [atual]' : ''}`));
-            const traseiras = videos.filter(d => d.deviceId && d.deviceId !== idAtual
+            const traseiras = devs.filter(d => d.kind === 'videoinput' && d.deviceId && d.deviceId !== idAtual
                 && !/front|frontal|selfie|user/i.test(d.label || ''));
             totalTraseiras = traseiras.length + 1;
-            const cacheId = localStorage.getItem('pdv_lente_ultra') || '';
-            traseiras.sort((a, b) => (b.deviceId === cacheId) - (a.deviceId === cacheId));
-            let melhor = null;
+            const pxAtual = (caps.width && caps.height) ? caps.width.max * caps.height.max : 0;
             for (const d of traseiras) {
                 try {
                     await pdvTrocarLente(d.deviceId, true);
                     const tr = camTrack('pdv');
                     const cp = tr && tr.getCapabilities ? tr.getCapabilities() : {};
                     const st = tr && tr.getSettings ? tr.getSettings() : {};
-                    if (st.facingMode === 'user') { diag.push(` ${d.label || d.deviceId.slice(0, 8)}: frontal, ignorada`); continue; }
+                    if (st.facingMode === 'user') continue;
                     let pontos = 0;
                     if (/ultra|wide|0\.[56]|grande angular/i.test(d.label || '')) pontos += 4;
                     if (cp.zoom && cp.zoom.min < 0.99) pontos += 4;
@@ -382,37 +396,27 @@ document.addEventListener('error', (e) => {
                     const px = (cp.width && cp.height) ? cp.width.max * cp.height.max : 0;
                     if (px && pxAtual && px < pxAtual) pontos += 2;
                     if (!cp.torch) pontos += 1;
-                    diag.push(` ${d.label || d.deviceId.slice(0, 8)}: ${pontos} pts · zoom ${cp.zoom ? cp.zoom.min + '-' + cp.zoom.max : '-'} · foco ${(cp.focusMode || []).join('/') || '-'} · max ${cp.width ? cp.width.max + 'x' + cp.height.max : '-'} · lanterna ${cp.torch ? 'sim' : 'nao'}`);
-                    if (!melhor || pontos > melhor.pontos || (pontos === melhor.pontos && px && (!melhor.px || px < melhor.px))) melhor = { deviceId: d.deviceId, pontos, px, rotulo: d.label || '' };
+                    if (!melhor || pontos > melhor.pontos) melhor = { deviceId: d.deviceId, pontos };
                     if (pontos >= 4) break;
-                } catch (e) { diag.push(` ${d.label || d.deviceId.slice(0, 8)}: erro ao abrir (${e && e.name || e})`); }
+                } catch (e) { /* lente recusada: tenta a proxima */ }
             }
             if (melhor && (melhor.pontos >= 3 || totalTraseiras > 1)) {
                 if ((camTrack('pdv').getSettings() || {}).deviceId !== melhor.deviceId) await pdvTrocarLente(melhor.deviceId);
-                else { const tr0 = camTrack('pdv'), cp0 = tr0.getCapabilities ? tr0.getCapabilities() : {}; if (cp0.width && cp0.height) await tr0.applyConstraints({ width: { ideal: cp0.width.max }, height: { ideal: cp0.height.max } }).catch(() => {}); }
                 const tr = camTrack('pdv'), cp = tr.getCapabilities ? tr.getCapabilities() : {};
                 if (cp.zoom && cp.zoom.min < 0.99) await tr.applyConstraints({ advanced: [{ zoom: Math.max(cp.zoom.min, 0.6) }] }).catch(() => {});
                 localStorage.setItem('pdv_lente_ultra', melhor.deviceId);
-                diag.push(`resultado: usando ${melhor.rotulo || 'outra lente traseira'} (${melhor.pontos} pts) como 0.6x ✓`);
-                pdvDiag(diag);
-                camEstado.pdv.zoom = 0.6; camDestacar('pdv'); return;
+                sucesso(); return;
             }
-        } catch (e) { diag.push('erro geral: ' + (e && e.name || e)); console.warn('0.6x PDV:', e); }
-        // sem candidata: restaura a principal (se saiu dela) e avisa com honestidade
-        const atualAgora = camTrack('pdv');
-        if (pdv.lenteUltra || (atualAgora && atualAgora.getSettings && atualAgora.getSettings().deviceId !== idAtual)) {
-            try { await pdvTrocarLente(null); } catch (e) {}
-        }
+        } catch (e) { console.warn('0.6x PDV:', e); }
+        // Sem rota: navegador nao expoe ultra-wide nem zoom <1 neste
+        // aparelho. Restaura a principal, esconde o 0.6x e fica no 1x.
+        try { await pdvTrocarLente(null); } catch (e) {}
+        pdv.ultraDisponivel = false;
+        localStorage.setItem('pdv_06_indisponivel', idAtual || '1');
         camEstado.pdv.zoom = 1; camDestacar('pdv');
-        if (totalCameras <= 1) {
-            diag.push('resultado: o navegador so expoe 1 camera neste aparelho (sem a ultra-wide). Ficou no 1x.');
-            pdvDiag(diag);
-            toast('O navegador só expõe 1 câmera neste aparelho, sem a ultra-wide. Ficou no 1x.');
-        } else {
-            diag.push('resultado: nenhuma lente traseira aceita. Ficou no 1x.');
-            pdvDiag(diag);
-            toast('0.6x não liberado pelo navegador neste aparelho. Ficou no 1x.');
-        }
+        const b = document.querySelector('#pdv-cam [data-z="0.6"]');
+        if (b) b.classList.add('hidden');
+        toast('0.6x não liberado pelo navegador neste aparelho. Ficou no 1x.');
     }
     async function camFlash(box) {
         const t = camTrack(box); if (!t || !t.getCapabilities) return;
