@@ -17,7 +17,7 @@ document.addEventListener('error', (e) => {
         from "https://www.gstatic.com/firebasejs/10.14.1/firebase-messaging.js";
 
     /* ================= utilidades ================= */
-    const VERSAO_APP = 'v91';
+    const VERSAO_APP = 'v92';
     if (screen.orientation && screen.orientation.lock) screen.orientation.lock('portrait').catch(() => {});
     document.addEventListener('gesturestart', (e) => e.preventDefault());   // iOS: sem zoom de pinca no app
     const elVersao = document.getElementById('versao-login'); if (elVersao) elVersao.textContent = VERSAO_APP;
@@ -596,6 +596,7 @@ document.addEventListener('error', (e) => {
         pdv.legenda = pdvLegendaFoto({ marcaNome: marcaFoto ? marcaFoto.nome : '', lojaNome: pdvLoja ? pdvLoja.nome : '', promotorNome: nome, criadoEm });
         // salvamento em segundo plano: a câmera fica aberta e já libera a próxima foto
         pdvEnfileirar({ blob: pdv.blob, nomeArq: pdv.nomeArq, lojaId: pdvLoja ? pdvLoja.lojaId : '', lojaNome: pdvLoja ? pdvLoja.nome : '', marcaId: marcaFoto ? marcaFoto.id : '', marcaNome: marcaFoto ? marcaFoto.nome : '', promotorNome: nome, legenda: pdv.legenda, prazoHoras: pdvPrazoHoras(), criadoEm });
+        if (marcasFoto.length > 1) { pdvMarca = null; pdvMarcaRender(); } // obriga escolher a marca de novo na proxima foto
         $('#pdv-share').classList.remove('invisible');
         if (navigator.vibrate) navigator.vibrate(30);
         if (pdvLoja) registrarVisitaAuto(pdvLoja.lojaId);
@@ -866,7 +867,7 @@ document.addEventListener('error', (e) => {
     async function pdvSelEnviar() {
         const fs = pdvFotosCache.filter(f => pdvSel.has(f.id)); if (!fs.length) return;
         try { const arqs = await Promise.all(fs.map(pdvArquivoDeFoto));
-            if (navigator.canShare && navigator.canShare({ files: arqs })) { const legendas = [...new Set(fs.map(pdvLegendaFoto).filter(Boolean))]; await navigator.share({ files: arqs, title: 'Fotos PDV', text: legendas.join('\n') }); pdvSelSair(); }
+            if (navigator.canShare && navigator.canShare({ files: arqs })) { const ultima = fs.reduce((a, f) => ((f.criadoEm || 0) > (a.criadoEm || 0) ? f : a), fs[0]); await navigator.share({ files: arqs, title: 'Fotos PDV', text: pdvLegendaFoto(ultima) }); pdvSelSair(); }
             else aviso('Este aparelho não compartilha várias fotos direto. Use Salvar e compartilhe pela galeria.', { soConfirmar: true });
         } catch (e) { if (!e || e.name !== 'AbortError') erroDb(e); }
     }
