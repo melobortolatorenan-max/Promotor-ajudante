@@ -17,7 +17,7 @@ document.addEventListener('error', (e) => {
         from "https://www.gstatic.com/firebasejs/10.14.1/firebase-messaging.js";
 
     /* ================= utilidades ================= */
-    const VERSAO_APP = 'v99';
+    const VERSAO_APP = 'v100';
     if (screen.orientation && screen.orientation.lock) screen.orientation.lock('portrait').catch(() => {});
     document.addEventListener('gesturestart', (e) => e.preventDefault());   // iOS: sem zoom de pinca no app
     const elVersao = document.getElementById('versao-login'); if (elVersao) elVersao.textContent = VERSAO_APP;
@@ -2232,6 +2232,7 @@ document.addEventListener('error', (e) => {
         vencidos.forEach(v => { if (v.dataRetirada) ativos.add(v.dataRetirada); });
         produtos.forEach(p => { const d = diaDoCadastro(p); if (d) ativos.add(d); });
         visitas.forEach(v => { if (v.data) ativos.add(v.data); });
+        degTodas().forEach(d => { if (d.data) ativos.add(d.data); });
         const ano = resumoMes.getFullYear(), mes = resumoMes.getMonth();
         const primeiro = new Date(ano, mes, 1).getDay(), total = new Date(ano, mes + 1, 0).getDate();
         const nomeMes = resumoMes.toLocaleDateString('pt-BR', { month: 'long', year: 'numeric' });
@@ -2247,12 +2248,14 @@ document.addEventListener('error', (e) => {
             const rets = vencidos.filter(v => v.dataRetirada === diaSel);
             const cads = produtos.filter(p => diaDoCadastro(p) === diaSel);
             const vis = visitas.filter(v => v.data === diaSel);
+            const degs = degTodas().filter(d => d.data === diaSel);
             const linha = (t, s2) => `<div class="card-app p-3 mb-2"><div class="text-white font-bold text-[12px]">${esc(t)}</div><div class="text-gray-500 text-[10px]">${esc(s2)}</div></div>`;
             detalhe = `<div class="mt-4"><div class="text-[9px] text-gray-500 font-black uppercase mb-2">${dataBR(diaSel)}</div>
                 ${rets.map(v => linha(`Retirada: ${v.nome} · ${v.qtd} un`, `${nomeLoja(v.lojaId)} · validade ${dataBR(v.dataVenc)}${v.motivo ? ' · ' + v.motivo : ''}`)).join('')}
                 ${vis.map(v => linha(`Visita: ${v.lojaNome}`, `às ${v.hora}${v.foraRota ? ' · fora da rota' : ''}${v.semVisita ? ' · sem visita' + (v.motivo ? ': ' + v.motivo : '') : ''}`)).join('')}
                 ${cads.map(p => linha(`Cadastro: ${p.nome}`, `${nomeLoja(p.lojaId)} · validade ${dataBR(p.data)}`)).join('')}
-                ${!rets.length && !cads.length && !vis.length ? '<p class="text-gray-500 text-[11px]">Nada registrado neste dia.</p>' : ''}</div>`;
+                ${degs.map(d => linha(`Degustação: ${d.produto || d.marcaNome || ''}`, `${d.lojaNome || nomeLoja(d.lojaId)} · ${d.horaInicio || ''}–${d.horaFim || ''} · amostras ${d.amostras || 0} · abordagens ${d.abordagens || 0} · vendas ${d.vendas || 0} · conversão ${d.conversao ?? degConversao(d)}% · estoque ${d.estoqueInicial ?? '-'} → ${d.estoqueRestante ?? degRestante(d)}`)).join('')}
+                ${!rets.length && !cads.length && !vis.length && !degs.length ? '<p class="text-gray-500 text-[11px]">Nada registrado neste dia.</p>' : ''}</div>`;
         }
         $('#resumo-corpo').innerHTML = `<div class="flex items-center justify-between mb-3">
                 <button data-act="resumoMes" data-n="-1" class="text-amber-500 font-black px-3 text-lg">‹</button>
@@ -3646,6 +3649,217 @@ ${(!l.endereco || enderecoEditando === l.id) ? `
             ${(!cartoes && !cartaoSem) ? '<div class="text-center opacity-20 py-10 font-black text-xs uppercase">Cadastre uma marca</div>' : ''}`;
     }
 
+
+    /* ================= degustação (chip na marca -> tela da ação) ================= */
+    let degustacoes = [];
+    let degTimer = null;
+    const degChaveAtual = (lojaId, marcaId) => `degustacao_atual_${uid}_${lojaId}_${marcaId}`;
+    function degAtual(lojaId, marcaId) {
+        try { return JSON.parse(localStorage.getItem(degChaveAtual(lojaId, marcaId)) || 'null'); } catch (_) { return null; }
+    }
+    function degSalvarAtual(d) {
+        try {
+            if (d) localStorage.setItem(degChaveAtual(d.lojaId, d.marcaId), JSON.stringify(d));
+            else if (degAberta) localStorage.removeItem(degChaveAtual(degAberta.lojaId, degAberta.marcaId));
+        } catch (_) {}
+    }
+    let degAberta = null;   // { lojaId, marcaId } da tela aberta
+    const degRestante = (d) => (Number(d.estoqueInicial) || 0) - (Number(d.vendas) || 0);
+    const degConversao = (d) => d.amostras > 0 ? Math.round((d.vendas / d.amostras) * 100) : 0;
+    function degTempo(inicio) {
+        const seg = Math.max(0, Math.floor((Date.now() - inicio) / 1000));
+        const h = String(Math.floor(seg / 3600)).padStart(2, '0');
+        const m = String(Math.floor((seg % 3600) / 60)).padStart(2, '0');
+        const ss = String(seg % 60).padStart(2, '0');
+        return `${h}:${m}:${ss}`;
+    }
+    function degHistoricoLocal() {
+        try { return JSON.parse(localStorage.getItem('degustacoes_historico_' + uid) || '[]'); } catch (_) { return []; }
+    }
+    function degTodas() {
+        const mapa = new Map();
+        degHistoricoLocal().forEach(d => mapa.set(d.id, d));
+        degustacoes.forEach(d => mapa.set(d.id, d));
+        return [...mapa.values()];
+    }
+    function degChip(lojaId, marcaId) {
+        if (marcaId === '_sem') return '';
+        const d = degAtual(lojaId, marcaId);
+        return `<div class="mb-3"><button data-act="degAbrir" data-id="${esc(lojaId)}" data-marca="${esc(marcaId)}" class="border border-green-500 text-green-400 px-3 py-2 rounded-xl text-[10px] font-black uppercase whitespace-nowrap">DEGUSTAÇÃO${d ? ' · em andamento' : ''}</button></div>`;
+    }
+    function degFechar() {
+        if (degTimer) { clearInterval(degTimer); degTimer = null; }
+        document.getElementById('deg-ov')?.remove();
+        degAberta = null;
+        desenhar(false);
+    }
+    function degAbrir(lojaId, marcaId) {
+        const l = lojas.find(x => x.id === lojaId);
+        const m = l && (l.marcas || []).find(x => x.id === marcaId);
+        if (!l || !m) return;
+        degAberta = { lojaId, marcaId };
+        document.getElementById('deg-ov')?.remove();
+        const ov = document.createElement('div');
+        ov.id = 'deg-ov';
+        ov.className = 'fixed inset-0 z-[93] bg-black overflow-y-auto p-4';
+        document.body.appendChild(ov);
+        degRender();
+    }
+    function degRender() {
+        const ov = document.getElementById('deg-ov');
+        if (!ov || !degAberta) return;
+        const { lojaId, marcaId } = degAberta;
+        const l = lojas.find(x => x.id === lojaId);
+        const m = l && (l.marcas || []).find(x => x.id === marcaId);
+        if (!l || !m) return degFechar();
+        const d = degAtual(lojaId, marcaId);
+        const cab = `<div class="flex items-center gap-2 mb-1">
+                <button data-act="degFechar" class="flex items-center gap-2 text-left" aria-label="Voltar"><i data-lucide="chevron-left" class="w-6 h-6 text-amber-500"></i></button>
+                <div><div class="text-[8px] text-gray-500 font-bold uppercase leading-none mb-1">${esc(m.nome)} · ${esc(l.nome)}</div>
+                <h2 class="font-black uppercase text-amber-500 italic text-lg leading-none">Degustação</h2></div>
+            </div>`;
+        if (!d) {
+            const nomes = [...new Set(produtos.filter(p => p.lojaId === lojaId && doMarca(p, marcaId)).map(p => p.nome.trim()))].sort((a, b) => a.localeCompare(b, 'pt-BR'));
+            ov.innerHTML = `<div class="max-w-md mx-auto">${cab}
+                <div class="card-app p-4 mt-4 space-y-4">
+                    <div><label class="text-[9px] font-black text-gray-500 uppercase ml-2" for="deg-produto">Produto degustado</label>
+                    <input id="deg-produto" class="input-custom" list="deg-produtos" placeholder="Ex: Bisnaguinha 300g" maxlength="120" autocomplete="off">
+                    <datalist id="deg-produtos">${nomes.map(n => `<option value="${esc(n)}">`).join('')}</datalist></div>
+                    <div><label class="text-[9px] font-black text-gray-500 uppercase ml-2" for="deg-estoque">Estoque inicial (unidades)</label>
+                    <input id="deg-estoque" type="number" inputmode="numeric" min="0" class="input-custom" placeholder="0"></div>
+                    <button data-act="degIniciar" class="btn-amarelo">INICIAR DEGUSTAÇÃO</button>
+                </div></div>`;
+            (window.lucide && lucide.createIcons());
+            return;
+        }
+        const contador = (rot, campo, cor) => `<div class="card-app p-3 text-center">
+                <div class="text-[9px] font-black text-gray-500 uppercase">${rot}</div>
+                <div class="flex items-center justify-between mt-2">
+                    <button data-act="degContador" data-campo="${campo}" data-delta="-1" class="w-9 h-9 rounded-full border ${cor} font-black" aria-label="Diminuir ${rot}">−</button>
+                    <span class="text-2xl font-black text-white">${d[campo]}</span>
+                    <button data-act="degContador" data-campo="${campo}" data-delta="1" class="w-9 h-9 rounded-full border ${cor} font-black" aria-label="Aumentar ${rot}">+</button>
+                </div></div>`;
+        const restante = degRestante(d);
+        ov.innerHTML = `<div class="max-w-md mx-auto">${cab}
+            <div class="card-app p-4 mt-4 text-center">
+                <div class="text-[9px] font-black text-gray-500 uppercase">Tempo de ação</div>
+                <div id="deg-tempo" class="text-4xl font-black text-amber-500 mt-1">${degTempo(d.inicio)}</div>
+                <div class="text-[10px] text-gray-500 mt-1">início ${esc(d.horaInicio)} · ${esc(d.promotorNome || '')}</div>
+            </div>
+            <div class="card-app p-3 mt-3">
+                <div class="text-[9px] font-black text-gray-500 uppercase">Produto degustado</div>
+                <div class="text-white font-bold text-sm mt-1">${esc(d.produto || '-')}</div>
+                <div class="flex justify-between mt-2 text-[11px]"><span class="text-gray-400">Estoque inicial: <b class="text-white">${d.estoqueInicial}</b></span>
+                <span class="text-gray-400">Restante: <b class="${restante < 0 ? 'text-red-500' : 'text-green-400'}">${restante}</b></span></div>
+            </div>
+            <div class="grid grid-cols-3 gap-2 mt-3">
+                ${contador('Amostras', 'amostras', 'border-amber-500 text-amber-500')}
+                ${contador('Abordagens', 'abordagens', 'border-amber-500 text-amber-500')}
+                ${contador('Vendas', 'vendas', 'border-green-500 text-green-400')}
+            </div>
+            <div class="card-app p-3 mt-3 text-center">
+                <div class="text-[9px] font-black text-gray-500 uppercase">Conversão · vendas ÷ amostras</div>
+                <div class="text-2xl font-black text-green-400 mt-1">${degConversao(d)}%</div>
+            </div>
+            <button data-act="degFoto" class="w-full py-3 mt-3 rounded-xl border border-green-500/60 text-green-400 text-[11px] font-black uppercase">📷 Foto da ação${d.fotoEm ? ' ✓ ' + esc(d.fotoEm) : ''}</button>
+            <button data-act="degEncerrar" class="btn-amarelo mt-3">ENCERRAR E SALVAR AÇÃO</button>
+            <button data-act="degCancelar" class="w-full py-3 mt-1 text-[10px] font-black uppercase text-gray-500">Cancelar ação sem salvar</button>
+        </div>`;
+        (window.lucide && lucide.createIcons());
+        if (degTimer) clearInterval(degTimer);
+        degTimer = setInterval(() => {
+            const el = document.getElementById('deg-tempo');
+            const atual = degAberta && degAtual(degAberta.lojaId, degAberta.marcaId);
+            if (!el || !atual) { clearInterval(degTimer); degTimer = null; return; }
+            el.textContent = degTempo(atual.inicio);
+        }, 1000);
+    }
+    function degIniciar() {
+        if (!degAberta) return;
+        const { lojaId, marcaId } = degAberta;
+        const l = lojas.find(x => x.id === lojaId);
+        const m = l && (l.marcas || []).find(x => x.id === marcaId);
+        if (!l || !m) return;
+        const produto = ($('#deg-produto')?.value || '').trim().slice(0, 120);
+        const estoqueInicial = Math.max(0, parseInt($('#deg-estoque')?.value, 10) || 0);
+        if (!produto) return aviso('Informe o produto degustado.', { soConfirmar: true });
+        const agora = new Date();
+        const d = {
+            id: 'deg_' + agora.getTime().toString(36) + Math.random().toString(36).slice(2, 8),
+            lojaId, lojaNome: l.nome, marcaId, marcaNome: m.nome,
+            promotorNome: nomeDoPromotor(), produto, estoqueInicial,
+            amostras: 0, abordagens: 0, vendas: 0, fotoEm: '',
+            data: isoLocal(agora),
+            horaInicio: `${String(agora.getHours()).padStart(2, '0')}:${String(agora.getMinutes()).padStart(2, '0')}`,
+            inicio: agora.getTime(),
+        };
+        degSalvarAtual(d);
+        registrarVisitaAuto(lojaId);
+        degRender();
+    }
+    function degContador(campo, delta) {
+        if (!degAberta || !['amostras', 'abordagens', 'vendas'].includes(campo)) return;
+        const d = degAtual(degAberta.lojaId, degAberta.marcaId);
+        if (!d) return;
+        d[campo] = Math.max(0, (Number(d[campo]) || 0) + delta);
+        degSalvarAtual(d);
+        degRender();
+    }
+    function degFoto() {
+        if (!degAberta) return;
+        const { lojaId, marcaId } = degAberta;
+        const l = lojas.find(x => x.id === lojaId);
+        const m = l && (l.marcas || []).find(x => x.id === marcaId);
+        const d = degAtual(lojaId, marcaId);
+        if (!l || !m || !d) return;
+        const agora = new Date();
+        d.fotoEm = `${String(agora.getHours()).padStart(2, '0')}:${String(agora.getMinutes()).padStart(2, '0')}`;
+        degSalvarAtual(d);
+        degFechar();
+        pdvLoja = { lojaId: l.id, nome: l.nome, ts: Date.now() };
+        pdvMarcaFixa = { id: m.id, nome: String(m.nome).trim() };
+        pdvAbrirCamera();
+        toast('Foto da ação: tire a foto e volte pelo chip <b>DEGUSTAÇÃO</b> na marca.');
+    }
+    function degEncerrar() {
+        if (!degAberta) return;
+        const d = degAtual(degAberta.lojaId, degAberta.marcaId);
+        if (!d) return degFechar();
+        const restante = degRestante(d);
+        aviso(`Encerrar a degustação de <b>${esc(d.produto)}</b>?<br><br>Amostras: ${d.amostras} · Abordagens: ${d.abordagens} · Vendas: ${d.vendas}<br>Conversão: ${degConversao(d)}% · Estoque restante: ${restante}`, {
+            titulo: 'ENCERRAR DEGUSTAÇÃO', okTexto: 'Encerrar e salvar',
+            ok: () => {
+                const agora = new Date();
+                const fim = {
+                    ...d,
+                    horaFim: `${String(agora.getHours()).padStart(2, '0')}:${String(agora.getMinutes()).padStart(2, '0')}`,
+                    duracaoSeg: Math.max(0, Math.floor((agora.getTime() - d.inicio) / 1000)),
+                    estoqueRestante: restante,
+                    conversao: degConversao(d),
+                };
+                // histórico no aparelho: entra no resumo do dia mesmo sem internet
+                try {
+                    const hist = degHistoricoLocal().filter(x => x.id !== fim.id);
+                    hist.push(fim);
+                    localStorage.setItem('degustacoes_historico_' + uid, JSON.stringify(hist.slice(-200)));
+                } catch (_) {}
+                // Firestore com cache persistente: offline fica na fila e envia sozinho
+                setDoc(doc(db, 'users', uid, 'degustacoes', fim.id), { ...fim, criadoEm: serverTimestamp() })
+                    .catch(e => { console.warn('degustacao:', e); erroDb(e); });
+                degSalvarAtual(null);
+                degFechar();
+                toast(`Degustação salva: <b>${fim.vendas} vendas</b> · conversão ${fim.conversao}% · estoque restante ${restante}.`);
+            },
+        });
+    }
+    function degCancelar() {
+        if (!degAberta) return;
+        aviso('Cancelar esta degustação sem salvar?', {
+            titulo: 'CANCELAR AÇÃO', okTexto: 'Cancelar ação',
+            ok: () => { degSalvarAtual(null); degFechar(); },
+        });
+    }
+
     // Tela da marca: produtos daquela marca nesta loja
     function htmlMarca(lojaId, marcaId) {
         const l = lojas.find(x => x.id === lojaId);
@@ -3696,6 +3910,7 @@ ${(!l.endereco || enderecoEditando === l.id) ? `
                     <button data-act="novoProd" data-id="${esc(l.id)}" data-marca="${esc(marcaId)}" class="bg-amber-500 text-gray-950 px-3 py-2 rounded-xl text-[10px] font-black uppercase whitespace-nowrap">+ PRODUTO</button>
                 </div>
             </div>
+            ${degChip(lojaId, marcaId)}
             <div class="mb-3"><select id="f-setor" class="input-custom"><option value="">Todos os setores</option>${SETORES.map(x => `<option value="${esc(x)}" ${x === filtroSetor ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select></div>
             ${grupos ? htmlBusca() : ''}
             <div id="busca-vazio" class="hidden opacity-30 text-center py-10 uppercase font-black text-xs">Nenhum produto encontrado</div>
@@ -4415,6 +4630,13 @@ ${(!l.endereco || enderecoEditando === l.id) ? `
         voltarLoja: () => ir('l', { lojaId: view.lojaId }),
         limparBusca: () => { const i = $('#busca'); if (i) { i.value = ''; atualizarBusca(); i.focus(); } },
         relatorioMarca: (d) => imprimirRelatorio(d.id, d.marca),
+        degAbrir: (d) => degAbrir(d.id, d.marca),
+        degFechar: () => degFechar(),
+        degIniciar: () => degIniciar(),
+        degContador: (d) => degContador(d.campo, Number(d.delta) || 0),
+        degFoto: () => degFoto(),
+        degEncerrar: () => degEncerrar(),
+        degCancelar: () => degCancelar(),
         novoVencido: () => ir('v', { de: view.tab === 'r' ? 'r' : 'h' }),
         novoProdutoTopo: () => ir('p', { preLoja: '', preMarca: '', origem: null, origemMarca: null }),
         filtroMarca: (d) => { filtroMarcaHome = d.marca || ''; desenhar(); },
@@ -6133,6 +6355,9 @@ ${(!l.endereco || enderecoEditando === l.id) ? `
             verificarRotaConcluida();
             if (view.tab === 'l' || view.tab === 'c' || view.tab === 'h') desenhar(false);
         }));
+        unsubs.push(onSnapshot(query(collection(db, 'users', uid, 'degustacoes'), where('data', '>=', isoLocal(new Date(Date.now() - 90 * 86400000)))), (snap) => {
+            degustacoes = snap.docs.map(d => ({ ...d.data(), id: d.id }));
+        }, (e) => console.warn('degustacoes:', e)));
         const baterPresenca = () => setDoc(doc(db, 'presenca', uid), { ultimo: serverTimestamp() }).catch(() => {});
         baterPresenca();
         const hbPresenca = setInterval(baterPresenca, 3 * 60 * 1000);
@@ -6170,7 +6395,7 @@ ${(!l.endereco || enderecoEditando === l.id) ? `
         try { localStorage.removeItem('sessao_guardada'); } catch (_) {}
         benPararListeners();
         unsubs.forEach(u => u()); unsubs = [];
-        uid = null; userInfo = null; contaAntiga = false; perfilAcesso = {}; appAberto = false; diasSalvos = false; termosGravado = false; diasAviso = [2, 3, 5]; lojas = []; produtos = []; vencidos = []; pendentes.lojas = pendentes.produtos = pendentes.vencidos = false; vencErro = ''; filtroVenc = ''; prontoProd = false;
+        uid = null; userInfo = null; contaAntiga = false; perfilAcesso = {}; appAberto = false; diasSalvos = false; termosGravado = false; diasAviso = [2, 3, 5]; lojas = []; produtos = []; vencidos = []; degustacoes = []; pendentes.lojas = pendentes.produtos = pendentes.vencidos = false; vencErro = ''; filtroVenc = ''; prontoProd = false;
         $('#a-senha').value = '';
         mostrar('auth');
     }
