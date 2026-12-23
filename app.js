@@ -17,7 +17,7 @@ document.addEventListener('error', (e) => {
         from "https://www.gstatic.com/firebasejs/10.14.1/firebase-messaging.js";
 
     /* ================= utilidades ================= */
-    const VERSAO_APP = 'v94';
+    const VERSAO_APP = 'v95';
     if (screen.orientation && screen.orientation.lock) screen.orientation.lock('portrait').catch(() => {});
     document.addEventListener('gesturestart', (e) => e.preventDefault());   // iOS: sem zoom de pinca no app
     const elVersao = document.getElementById('versao-login'); if (elVersao) elVersao.textContent = VERSAO_APP;
@@ -122,13 +122,15 @@ document.addEventListener('error', (e) => {
 
     /* ---- marca da foto PDV: seletor fixo acima do shutter (opcao B) ---- */
     let pdvMarca = null;
+    let pdvMarcaFixa = null;   // veio da tela da marca: preenchida e travada nesta abertura da câmera
     const pdvMarcasLoja = () => { const l = pdvLoja ? lojas.find(x => x.id === pdvLoja.lojaId) : null; return l ? (l.marcas || []).filter(m => m && String(m.nome || '').trim()) : []; };
     function pdvMarcaRender() {
         const btn = document.getElementById('pdv-marca-btn'), rot = document.getElementById('pdv-marca-rotulo'), lojaEl = document.getElementById('pdv-loja-atual');
         if (lojaEl) lojaEl.textContent = pdvLoja && pdvLoja.nome ? pdvLoja.nome : 'Foto PDV';
         if (!btn || !rot) return;
         const marcas = pdvMarcasLoja();
-        if (pdvMarca && !marcas.some(m => m.id === pdvMarca.id)) pdvMarca = null;
+        if (pdvMarcaFixa) pdvMarca = { ...pdvMarcaFixa };
+        else if (pdvMarca && !marcas.some(m => m.id === pdvMarca.id)) pdvMarca = null;
         if (!pdvMarca && marcas.length === 1) pdvMarca = { id: marcas[0].id, nome: String(marcas[0].nome).trim() };
         rot.textContent = pdvMarca ? 'Marca: ' + pdvMarca.nome : marcas.length ? 'Marca: selecionar' : 'Sem marca cadastrada nesta loja';
         btn.classList.toggle('border-amber-500', !!pdvMarca);
@@ -138,6 +140,7 @@ document.addEventListener('error', (e) => {
     }
     function pdvMarcaFecharLista() { const l = document.getElementById('pdv-marca-lista'); if (l) { l.classList.add('hidden'); l.innerHTML = ''; } pdvMarcaRender(); }
     function pdvMarcaAbrir() {
+        if (pdvMarcaFixa) { pdvMarcaRender(); return; }   // travada: veio da tela da marca
         const lista = document.getElementById('pdv-marca-lista'); if (!lista) return;
         if (!lista.classList.contains('hidden')) return pdvMarcaFecharLista();
         const marcas = pdvMarcasLoja();
@@ -158,7 +161,7 @@ document.addEventListener('error', (e) => {
         return partes.join(' • ');
     }
 
-    /* ---- foto PDV: foto original; informacoes vao na legenda ao compartilhar ---- */
+    /* ---- foto PDV: faixa queimada na foto + legenda unica ao compartilhar ---- */
     const pdv = { stream: null, blob: null, nomeArq: '', legenda: '' };
     let logoPdv = null;
     const logoParaMarca = () => { if (!logoPdv) { logoPdv = new Image(); logoPdv.src = 'logo.png'; } return logoPdv; };
@@ -168,58 +171,57 @@ document.addEventListener('error', (e) => {
         while (t.length > 3 && ctx.measureText(t + '…').width > max) t = t.slice(0, -1);
         return t + '…';
     }
-    function desenharMarca(ctx, W, H, nome, local, lojaNome, lojaEnd) {
-        const ag = new Date();
-        const dataHora = ag.toLocaleDateString('pt-BR') + ' ' + String(ag.getHours()).padStart(2, '0') + ':' + String(ag.getMinutes()).padStart(2, '0');
+    // Faixa queimada na foto (voltou a pedido do Renan em 23/12/2026, como
+    // era antes da v91): faixa preta translúcida na base, logo + nome do app
+    // à esquerda, loja e marca/promotor no meio, data e hora à direita.
+    // Desenhada DEPOIS da correção de rotação, sempre legível na parte
+    // inferior da foto final (em pé ou deitada).
+    function desenharMarca(ctx, W, H, info) {
+        const ag = new Date((info && info.criadoEm) || Date.now());
+        const data = ag.toLocaleDateString('pt-BR');
+        const hora = String(ag.getHours()).padStart(2, '0') + ':' + String(ag.getMinutes()).padStart(2, '0');
         const pad = Math.round(W * 0.025), fs = Math.round(W * 0.03), fsMenor = Math.round(W * 0.022);
-        // faixa escura atrás do logo, do nome e da data: começa no final da foto e tem a altura do texto
-        const addrFs = fsMenor * 0.95, addrLine = addrFs * 1.3;
-        const bandH = fs * 1.25 + fsMenor * 1.1 + pad * 1.6 + (local ? fsMenor * 1.35 : 0) + (lojaNome && lojaEnd ? addrLine : 0);
-        ctx.save(); ctx.fillStyle = 'rgba(0,0,0,0.6)'; ctx.fillRect(0, H - bandH, W, bandH); ctx.restore();
+        const bandH = fs * 1.25 + fsMenor * 1.1 + pad * 1.6;
+        ctx.save(); ctx.fillStyle = 'rgba(0,0,0,0.55)'; ctx.fillRect(0, H - bandH, W, bandH); ctx.restore();
+        // direita: data em cima, hora embaixo (alinhadas às linhas do centro)
         ctx.save();
         ctx.shadowColor = 'rgba(0,0,0,.75)'; ctx.shadowBlur = fs * 0.4;
         ctx.fillStyle = '#f59e0b'; ctx.textAlign = 'right'; ctx.textBaseline = 'bottom';
-        let y = H - pad;
-        ctx.font = `800 ${fs}px Arial, sans-serif`;
-        ctx.fillText(nome, W - pad, y); y -= fs * 1.25;
         ctx.font = `600 ${fsMenor}px Arial, sans-serif`;
-        ctx.fillText(dataHora, W - pad, y); y -= fsMenor * 1.35;
-        if (local) {
-            ctx.fillText(cortarTexto(ctx, local, W * 0.62), W - pad, y);
+        ctx.fillText(data, W - pad, H - pad - fs * 1.25);
+        ctx.font = `800 ${fs}px Arial, sans-serif`;
+        ctx.fillText(hora, W - pad, H - pad);
+        ctx.restore();
+        // meio: loja em cima, marca • promotor embaixo
+        const linhaCentro2 = [info && info.marcaNome, info && info.promotorNome].map(x => String(x || '').trim()).filter(Boolean).join(' • ');
+        ctx.save();
+        ctx.shadowColor = 'rgba(0,0,0,.75)'; ctx.shadowBlur = fs * 0.4;
+        ctx.textAlign = 'center'; ctx.textBaseline = 'bottom';
+        if (info && info.lojaNome) {
+            ctx.fillStyle = '#f59e0b';
+            ctx.font = `800 ${fsMenor * 1.1}px Arial, sans-serif`;
+            ctx.fillText(cortarTexto(ctx, String(info.lojaNome).toUpperCase(), W * 0.36), W / 2, H - pad - fs * 1.25);
+        }
+        if (linhaCentro2) {
+            ctx.fillStyle = '#ffffff';
+            ctx.font = `700 ${fsMenor}px Arial, sans-serif`;
+            ctx.fillText(cortarTexto(ctx, linhaCentro2, W * 0.36), W / 2, H - pad);
         }
         ctx.restore();
-        if (lojaNome) {
-            const baseEnd = H - pad - (lojaEnd ? addrLine : 0);
-            ctx.save();
-            ctx.shadowColor = 'rgba(0,0,0,.75)'; ctx.shadowBlur = fs * 0.4;
-            ctx.fillStyle = '#f59e0b'; ctx.textAlign = 'center'; ctx.textBaseline = 'bottom';
-            ctx.font = `800 ${fsMenor * 1.1}px Arial, sans-serif`;
-            ctx.fillText(cortarTexto(ctx, String(lojaNome).toUpperCase(), W * 0.34), W / 2, baseEnd);
-            ctx.restore();
-            if (lojaEnd) {
-                ctx.save();
-                ctx.shadowColor = 'rgba(0,0,0,.75)'; ctx.shadowBlur = fs * 0.4;
-                ctx.fillStyle = '#e5e7eb'; ctx.textAlign = 'center'; ctx.textBaseline = 'bottom';
-                ctx.font = `600 ${addrFs}px Arial, sans-serif`;
-                ctx.fillText(cortarTexto(ctx, String(lojaEnd), W * 0.4), W / 2, H - pad);
-                ctx.restore();
-            }
-        }
+        // esquerda: boneco + nome do app
         const logo = logoSemFundo();
-        const hL = fs * 1.25 + fsMenor * 1.1;          // altura do bloco de texto (PROMOTOR até AJUDANTE)
-        const lh = hL, lw = logo ? hL * logo.width / logo.height : 0;
+        const lh = fs * 1.25 + fsMenor * 1.1;
+        const lw = logo ? lh * logo.width / logo.height : 0;
         if (logo) {
             ctx.save(); ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high'; ctx.globalAlpha = 0.9;
             ctx.drawImage(logo, pad, H - pad - lh, lw, lh);
             ctx.restore();
         }
-        // nome do app ao lado do boneco
         ctx.save();
         ctx.shadowColor = 'rgba(0,0,0,.75)'; ctx.shadowBlur = lh * 0.15;
         ctx.fillStyle = '#f59e0b'; ctx.textAlign = 'left'; ctx.textBaseline = 'bottom';
         const xTexto = pad + lw + lh * 0.25;
-        ctx.font = `600 ${fsMenor}px Arial, sans-serif`;   // mesmo tamanho da data e hora
-        // alinhado com as linhas da direita: AJUDANTE na linha do nome, PROMOTOR na linha da data
+        ctx.font = `600 ${fsMenor}px Arial, sans-serif`;
         ctx.fillText('PROMOTOR', xTexto, H - pad - fs * 1.25);
         ctx.fillText('AJUDANTE', xTexto, H - pad);
         ctx.restore();
@@ -452,7 +454,7 @@ document.addEventListener('error', (e) => {
         const temNome = !!(userInfo && userInfo.displayName);
         $('#pdv-nome-box').classList.toggle('hidden', temNome);
         $('#pdv-nome').value = temNome ? userInfo.displayName : '';
-        pdv.blob = null; pdv.legenda = ''; pdvMarca = null; pdvMarcaFecharLista();
+        pdv.blob = null; pdv.legenda = ''; pdvMarca = pdvMarcaFixa ? { ...pdvMarcaFixa } : null; pdvMarcaFecharLista();
         $('#pdv-share').classList.add('invisible');
         pdvFilaIndicador();
         logoParaMarca();
@@ -466,12 +468,61 @@ document.addEventListener('error', (e) => {
         inp.value = '';
         inp.click();
     }
+    // Orientação EXIF da foto (1 normal, 3 de cabeça para baixo, 6 girada
+    // 90° horário, 8 girada 90° anti-horário). É a posição real em que a
+    // foto foi tirada, gravada pelo sensor — vale para a câmera nativa e
+    // para a foto do ImageCapture da câmera interna.
+    async function pdvExifOrientacao(blob) {
+        try {
+            const buf = new DataView(await blob.slice(0, 131072).arrayBuffer());
+            if (buf.byteLength < 4 || buf.getUint16(0) !== 0xFFD8) return 1;
+            let off = 2;
+            while (off + 4 <= buf.byteLength) {
+                const marcador = buf.getUint16(off);
+                if (marcador === 0xFFE1) {
+                    const tiff = off + 10;
+                    if (buf.getUint32(off + 4) !== 0x45786966) return 1;   // "Exif"
+                    const little = buf.getUint16(tiff) === 0x4949;
+                    const ifd = tiff + buf.getUint32(tiff + 4, little);
+                    const n = buf.getUint16(ifd, little);
+                    for (let i = 0; i < n; i++) {
+                        const e = ifd + 2 + i * 12;
+                        if (buf.getUint16(e, little) === 0x0112) return buf.getUint16(e + 8, little) || 1;
+                    }
+                    return 1;
+                }
+                if ((marcador & 0xFF00) !== 0xFF00) return 1;
+                off += 2 + buf.getUint16(off + 2);
+            }
+        } catch (_) {}
+        return 1;
+    }
+    const pdvCorrecaoExif = (exif) => exif === 3 ? 180 : exif === 6 ? 90 : exif === 8 ? -90 : 0;
+    // Decodifica SEM aplicar o EXIF (a correção é feita no canvas, igual em
+    // todo aparelho). Se o navegador ignorar a opção e já entregar girado,
+    // as dimensões denunciam e a correção não é aplicada em dobro.
+    async function pdvBitmapSemExif(blob) {
+        const exif = await pdvExifOrientacao(blob);
+        let bmp = null;
+        try { bmp = await createImageBitmap(blob, { imageOrientation: 'none' }); }
+        catch (_) { bmp = await createImageBitmap(blob); }
+        let correcao = pdvCorrecaoExif(exif);
+        if (correcao === 90 || correcao === -90) {
+            try {
+                const girado = await createImageBitmap(blob, { imageOrientation: 'from-image' });
+                const jaGirado = girado.width === bmp.width && girado.height === bmp.height;
+                if (girado.close) girado.close();
+                if (jaGirado) correcao = 0;
+            } catch (_) {}
+        }
+        return { bmp, correcao };
+    }
     async function pdvArquivoEscolhido(ev) {
         const f = ev.target.files && ev.target.files[0];
         if (!f) return;
         try {
-            const bmp = await createImageBitmap(f, { imageOrientation: 'from-image' });
-            await pdvCapturar(bmp);
+            const { bmp, correcao } = await pdvBitmapSemExif(f);
+            await pdvCapturar({ bmp, correcao });
         } catch (e) { console.warn('foto PDV:', e); aviso('Não consegui usar essa foto. Tente de novo.', { soConfirmar: true }); }
     }
     // Relatório em PDF: abre a versão para imprimir; no celular, escolha "Salvar como PDF"
@@ -501,6 +552,7 @@ document.addEventListener('error', (e) => {
         await pdvAbrirCamera();
     }
     function pdvFechar() {
+        pdvMarcaFixa = null;
         // fechar a camera NAO cancela a fila: os uploads continuam em segundo
         // plano usando o app, com indicador discreto fora da camera
         if (screen.orientation && screen.orientation.lock) screen.orientation.lock('portrait').catch(() => {});
@@ -555,7 +607,8 @@ document.addEventListener('error', (e) => {
             : (window.innerWidth > window.innerHeight ? 90 : 0);
         const inclinacaoClique = pdvInclinacao ? { ...pdvInclinacao } : null;
         if (!userInfo) return pdvCapturarPublica(externa);
-        const imgExt = (typeof ImageBitmap !== 'undefined' && externa instanceof ImageBitmap) ? externa : null;
+        const imgExt = externa && externa.bmp ? externa.bmp : null;
+        const correcaoExt = externa && typeof externa.correcao === 'number' ? externa.correcao : 0;
         if (!pdvLojaValida()) { pdvListaLojas(null); return; }   // janela de 30 min terminou: pergunta a loja de novo
         const campoNome = $('#pdv-nome-box').classList.contains('hidden') ? '' : $('#pdv-nome').value.trim();
         const nome = (campoNome || (userInfo && userInfo.displayName) || '').slice(0, 40);
@@ -565,17 +618,29 @@ document.addEventListener('error', (e) => {
         const marcaFoto = pdvMarca ? { ...pdvMarca } : (marcasFoto.length === 1 ? { id: marcasFoto[0].id, nome: String(marcasFoto[0].nome).trim() } : null);
         const v = $('#pdv-video');
         if (!imgExt && !v.videoWidth) return;
-        // congela o quadro do clique antes de esperar a localização: se o
-        // usuário virar o aparelho durante a espera, a foto não gira junto
-        let quadro = imgExt;
+        // Câmera interna: foto de verdade do sensor (ImageCapture) com a
+        // orientação EXIF — a mesma referência da câmera nativa. Era o
+        // quadro do vídeo + adivinhação pela tela/sensor que deixava uma
+        // foto certa e outra deitada. Sem ImageCapture (ou se falhar/
+        // demorar), cai para o quadro do vídeo com a correção antiga.
+        let quadro = imgExt, correcaoSensor = imgExt ? correcaoExt : null;
+        if (!quadro && window.ImageCapture && pdv.stream) {
+            try {
+                const track = pdv.stream.getVideoTracks()[0];
+                const fotoBlob = await Promise.race([
+                    new ImageCapture(track).takePhoto(),
+                    new Promise((_, rej) => setTimeout(() => rej(new Error('takePhoto demorou')), 3500)),
+                ]);
+                const dec = await pdvBitmapSemExif(fotoBlob);
+                quadro = dec.bmp; correcaoSensor = dec.correcao;
+            } catch (e) { console.warn('takePhoto PDV (usando quadro do vídeo):', e); quadro = null; correcaoSensor = null; }
+        }
         if (!quadro && 'createImageBitmap' in window) {
             try { quadro = await createImageBitmap(v); } catch (e) { quadro = null; }
         }
         let fonte = quadro || v, FW = quadro ? quadro.width : v.videoWidth, FH = quadro ? quadro.height : v.videoHeight;
-        // foto externa (câmera nativa) já vem corrigida pelo EXIF; a do app,
-        // corrige pela posição da tela registrada no clique
         const vw = FW, vh = FH;
-        let correcao = imgExt ? 0 : pdvCorrecaoRotacao(vw, vh, anguloTela, inclinacaoClique);
+        let correcao = correcaoSensor !== null ? correcaoSensor : pdvCorrecaoRotacao(vw, vh, anguloTela, inclinacaoClique);
         const W0 = (correcao === 90 || correcao === -90) ? vh : vw, H0 = (correcao === 90 || correcao === -90) ? vw : vh;
         const c = $('#pdv-canvas'); c.width = W0; c.height = H0;
         const ctx = c.getContext('2d');
@@ -586,9 +651,15 @@ document.addEventListener('error', (e) => {
         else if (correcao === 180) { ctx.translate(W0, H0); ctx.rotate(Math.PI); }
         ctx.drawImage(fonte, 0, 0, vw, vh);
         ctx.restore();
-        if (quadro && !imgExt && quadro.close) quadro.close();
-        // foto original preservada: marca/loja/promotor/data vao na legenda da mensagem, nao queimados na imagem
-        // foto reduzida para 1600 px no lado maior: envia mais rápido e ocupa menos espaço
+        if (quadro && quadro.close) quadro.close();
+        const criadoEm = Date.now();
+        // faixa queimada na foto final (ja com a orientacao corrigida);
+        // exibicao, salvar e compartilhar usam o mesmo blob com faixa.
+        // O texto unico na mensagem do WhatsApp continua existindo.
+        const logoFaixa = logoParaMarca();
+        if (!logoFaixa.complete) await Promise.race([new Promise(r => { logoFaixa.onload = r; logoFaixa.onerror = r; }), new Promise(r => setTimeout(r, 1500))]);
+        desenharMarca(ctx, c.width, c.height, { marcaNome: marcaFoto ? marcaFoto.nome : '', lojaNome: pdvLoja ? pdvLoja.nome : '', promotorNome: nome, criadoEm });
+        // foto reduzida para 1920 px no lado maior: envia mais rápido e ocupa menos espaço
         const s = Math.min(1, 1920 / Math.max(c.width, c.height));
         const c2 = document.createElement('canvas'); c2.width = Math.round(c.width * s); c2.height = Math.round(c.height * s);
         c2.getContext('2d').drawImage(c, 0, 0, c2.width, c2.height);
@@ -596,11 +667,10 @@ document.addEventListener('error', (e) => {
         const ag = new Date();
         const stamp = isoLocal(ag) + ' ' + String(ag.getHours()).padStart(2, '0') + '-' + String(ag.getMinutes()).padStart(2, '0') + '-' + String(ag.getSeconds()).padStart(2, '0');
         pdv.nomeArq = `Promotor Ajudante - foto pdv - ${stamp}.jpg`;
-        const criadoEm = Date.now();
         pdv.legenda = pdvLegendaFoto({ marcaNome: marcaFoto ? marcaFoto.nome : '', lojaNome: pdvLoja ? pdvLoja.nome : '', promotorNome: nome, criadoEm });
         // salvamento em segundo plano: a câmera fica aberta e já libera a próxima foto
         pdvEnfileirar({ blob: pdv.blob, nomeArq: pdv.nomeArq, lojaId: pdvLoja ? pdvLoja.lojaId : '', lojaNome: pdvLoja ? pdvLoja.nome : '', marcaId: marcaFoto ? marcaFoto.id : '', marcaNome: marcaFoto ? marcaFoto.nome : '', promotorNome: nome, legenda: pdv.legenda, prazoHoras: pdvPrazoHoras(), criadoEm });
-        if (marcasFoto.length > 1) { pdvMarca = null; pdvMarcaRender(); } // obriga escolher a marca de novo na proxima foto
+        if (marcasFoto.length > 1 && !pdvMarcaFixa) { pdvMarca = null; pdvMarcaRender(); } // obriga escolher a marca de novo na proxima foto (menos vindo da tela da marca)
         $('#pdv-share').classList.remove('invisible');
         if (navigator.vibrate) navigator.vibrate(30);
         if (pdvLoja) registrarVisitaAuto(pdvLoja.lojaId);
@@ -608,7 +678,7 @@ document.addEventListener('error', (e) => {
     // Foto PDV sem login: sem loja, sem nome e sem registro de visita.
     // Carimbo: faixa escura com a logo do app, data e hora.
     async function pdvCapturarPublica(externa) {
-        const img = (typeof ImageBitmap !== 'undefined' && externa instanceof ImageBitmap) ? externa : null;
+        const img = externa && externa.bmp ? externa.bmp : null;
         if (!img) return aviso('Não consegui usar essa foto. Tente de novo.', { soConfirmar: true });
         const W0 = img.width, H0 = img.height;
         const c = document.createElement('canvas'); c.width = W0; c.height = H0;
@@ -3430,7 +3500,8 @@ ${(!l.endereco || enderecoEditando === l.id) ? `
                 </button>
                 <div class="flex items-center gap-2 shrink-0 ml-2">
                     <button data-act="relatorioMarca" data-id="${esc(l.id)}" data-marca="${esc(marcaId)}" class="flex items-center gap-1.5 border border-amber-500/50 text-amber-500 px-2.5 py-2 rounded-xl text-[10px] font-black uppercase" aria-label="Imprimir relatório da marca"><i data-lucide="printer" class="w-4 h-4"></i> Relatório</button>
-                    <button data-act="novoProd" data-id="${esc(l.id)}" data-marca="${esc(marcaId)}" class="bg-amber-500 text-gray-950 px-3 py-2 rounded-xl text-[10px] font-black uppercase">+ PRODUTO</button>
+                    ${ehSem ? '' : `<button data-act="pdvFotoMarca" data-id="${esc(l.id)}" data-marca="${esc(marcaId)}" class="border border-amber-500 text-amber-500 px-3 py-2 rounded-xl text-[10px] font-black uppercase whitespace-nowrap">📷 FOTO PDV</button>`}
+                    <button data-act="novoProd" data-id="${esc(l.id)}" data-marca="${esc(marcaId)}" class="bg-amber-500 text-gray-950 px-3 py-2 rounded-xl text-[10px] font-black uppercase whitespace-nowrap">+ PRODUTO</button>
                 </div>
             </div>
             <div class="mb-3"><select id="f-setor" class="input-custom"><option value="">Todos os setores</option>${SETORES.map(x => `<option value="${esc(x)}" ${x === filtroSetor ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select></div>
@@ -4543,7 +4614,25 @@ ${(!l.endereco || enderecoEditando === l.id) ? `
         planogramaFechar: () => planogramaFechar(),
         planogramaVoltar: () => planogramaVoltar(),
         planogramaLoja: (d) => { planoLoja = d.id; planogramaRender(); },
-        planogramaCamera: () => $('#plan-file').click(),
+        planogramaCamera: () => {
+            // Botão FOTO da pasta da loja: mesma câmera interna do Foto PDV,
+            // já com esta loja selecionada (não a câmera normal do celular).
+            const l = lojas.find(x => x.id === planoLoja);
+            if (!l) return;
+            pdvLoja = { lojaId: l.id, nome: l.nome, ts: Date.now() };
+            pdvMarcaFixa = null;
+            pdvAbrirCamera();
+        },
+        pdvFotoMarca: (d) => {
+            // Chip FOTO PDV dentro da marca: câmera interna com loja e
+            // marca já preenchidas/travadas da tela de origem.
+            const l = lojas.find(x => x.id === d.id);
+            const m = l && (l.marcas || []).find(x => x.id === d.marca);
+            if (!l || !m) return;
+            pdvLoja = { lojaId: l.id, nome: l.nome, ts: Date.now() };
+            pdvMarcaFixa = { id: m.id, nome: String(m.nome).trim() };
+            pdvAbrirCamera();
+        },
         planogramaVer: (d) => planogramaVer(d),
         planogramaExcluir: (d) => planogramaExcluir(d),
         avaliarApp: (d) => avaliarApp(d.nota),
