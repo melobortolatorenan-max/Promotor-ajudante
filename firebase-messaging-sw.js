@@ -10,7 +10,7 @@ try {
   firebase.messaging();   // com o app fechado, o Firebase exibe a notificação e abre o link ao tocar
 } catch (e) { /* aparelho sem suporte a notificações: o app continua funcionando normalmente */ }
 
-const CACHE = 'promotor-ajudante-v41';
+const CACHE = 'promotor-ajudante-v42';
 
 // Arquivos do próprio app (abrem na hora pela cópia guardada; a internet atualiza em segundo plano)
 const LOCAIS = ['./', 'index.html', 'styles.css', 'app.js', 'regras.mjs', 'vigia.js', 'firebase-config.js', 'manifest.json', 'logo.png', 'robo.png', 'robo-login.png', 'logo-modo-claro.png', 'logo-abertura.png', 'icon-192.png', 'icon-512.png'];
@@ -28,7 +28,20 @@ const CDN = [
 
 async function baixar(url) {
   try { return await fetch(url, { mode: 'cors', credentials: 'omit' }); }
-  catch (_) { return fetch(url, { mode: 'no-cors' }); }
+  catch (_) {
+    // Biblioteca JS/CSS guardada como "opaque" (no-cors) é recusada pelo
+    // navegador ao importar o módulo: o app nem abre sem internet.
+    // Só fonte/imagem pode ficar opaca.
+    if (/\.(js|mjs|css)(\?|$)/.test(url)) throw _;
+    return fetch(url, { mode: 'no-cors' });
+  }
+}
+// Procura a cópia em qualquer versão guardada: se a cópia nova ficou
+// incompleta (atualização interrompida, limpeza do aparelho), a antiga
+// ainda abre o app em vez de esperar uma rede que não responde.
+async function copiaGuardada(req, opcoes) {
+  const cache = await caches.open(CACHE);
+  return (await cache.match(req, opcoes)) || caches.match(req, opcoes);
 }
 async function guardarUm(url, cache) {
   try {
@@ -67,13 +80,23 @@ async function guardarTudo() {
     if (faltando.length) await Promise.all(faltando.map(u => guardarUm(u, cache)));
   }
   await guardarFontes(cache);
+  // Só apaga as cópias antigas quando a nova está completa. Antes apagava
+  // no activate mesmo faltando arquivo: sem internet o app não abria.
+  let completa = true;
+  for (const u of todos) {
+    if (!(await cache.match(u, { ignoreSearch: true, ignoreVary: true }))) { completa = false; break; }
+  }
+  if (completa) {
+    const nomes = await caches.keys();
+    await Promise.all(nomes.filter(n => n !== CACHE).map(n => caches.delete(n)));
+  }
 }
 
 self.addEventListener('install', (e) => { self.skipWaiting(); e.waitUntil(guardarTudo()); });
 self.addEventListener('activate', (e) => {
   e.waitUntil((async () => {
-    const nomes = await caches.keys();
-    await Promise.all(nomes.filter(n => n !== CACHE).map(n => caches.delete(n)));   // limpa versões antigas
+    // Não apaga cópias antigas aqui: elas são o plano B se a nova estiver
+    // incompleta. A limpeza acontece em guardarTudo, com a nova completa.
     await self.clients.claim();
     const janelas = await self.clients.matchAll({ type: 'window' });
     janelas.forEach(j => j.postMessage('sw-ativo-v1'));   // a página guarda as bibliotecas que ainda faltam
@@ -85,7 +108,7 @@ self.addEventListener('message', (e) => { if (e.data === 'guardar-tudo') e.waitU
 // Cópia do aparelho primeiro; a internet atualiza em segundo plano (abrir sem internet é instantâneo)
 async function cachePrimeiro(req) {
   const cache = await caches.open(CACHE);
-  const guardado = await cache.match(req, { ignoreSearch: true, ignoreVary: true });
+  const guardado = await copiaGuardada(req, { ignoreSearch: true, ignoreVary: true });
   // Sem internet: entrega a cópia na hora, sem disparar fetch que só vai
   // pendurar/concorrer com a abertura (era um por arquivo).
   if (guardado && !self.navigator.onLine) return guardado;
@@ -94,17 +117,25 @@ async function cachePrimeiro(req) {
   const limite = new Promise((res) => setTimeout(() => res(null), 6000));
   const r = await Promise.race([rede, limite]);
   if (r) return r;
-  if (req.mode === 'navigate') return (await cache.match('./index.html', { ignoreVary: true }) || await cache.match('./', { ignoreVary: true }));
+  if (req.mode === 'navigate') return (await copiaGuardada('./index.html', { ignoreVary: true }) || await copiaGuardada('./', { ignoreVary: true }));
   throw new Error('sem-rede-sem-copia');
 }
 // Cópia do aparelho primeiro; se não houver, busca na internet e guarda
 async function cacheOuRede(req) {
   const cache = await caches.open(CACHE);
-  const guardado = await cache.match(req, { ignoreVary: true });
-  if (guardado) return guardado;
-  const r = await fetch(req);
-  if (r && (r.ok || r.type === 'opaque')) cache.put(req, r.clone());
-  return r;
+  const guardado = await copiaGuardada(req, { ignoreVary: true });
+  if (guardado && guardado.type !== 'opaque') return guardado;
+  // Sem cópia utilizável: busca na rede, mas com limite de tempo. Em sinal
+  // fraco o fetch pode pendurar por minutos e segurar a abertura inteira.
+  const rede = fetch(req).then((r) => {
+    if (r && r.ok) cache.put(req, r.clone()).catch(() => {});
+    return r;
+  }).catch(() => null);
+  const limite = new Promise((res) => setTimeout(() => res(null), 8000));
+  const r = await Promise.race([rede, limite]);
+  if (r) return r;
+  if (guardado) return guardado;   // opaca é melhor que nada p/ fonte/imagem
+  throw new Error('sem-rede-sem-copia');
 }
 
 self.addEventListener('fetch', (e) => {
