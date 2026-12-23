@@ -17,7 +17,7 @@ document.addEventListener('error', (e) => {
         from "https://www.gstatic.com/firebasejs/10.14.1/firebase-messaging.js";
 
     /* ================= utilidades ================= */
-    const VERSAO_APP = 'v97';
+    const VERSAO_APP = 'v98';
     if (screen.orientation && screen.orientation.lock) screen.orientation.lock('portrait').catch(() => {});
     document.addEventListener('gesturestart', (e) => e.preventDefault());   // iOS: sem zoom de pinca no app
     const elVersao = document.getElementById('versao-login'); if (elVersao) elVersao.textContent = VERSAO_APP;
@@ -177,6 +177,7 @@ document.addEventListener('error', (e) => {
     // Desenhada DEPOIS da correção de rotação, sempre legível na parte
     // inferior da foto final (em pé ou deitada).
     function desenharMarca(ctx, W, H, info) {
+        ctx.setTransform(1, 0, 0, 1, 0, 0);   // faixa sempre na base, sem herdar giro da orientação
         const ag = new Date((info && info.criadoEm) || Date.now());
         const data = ag.toLocaleDateString('pt-BR');
         const hora = String(ag.getHours()).padStart(2, '0') + ':' + String(ag.getMinutes()).padStart(2, '0');
@@ -556,12 +557,32 @@ document.addEventListener('error', (e) => {
             const emPe = Math.abs(f.gamma) <= 45 && Math.abs(f.beta) > 45;
             const finalPaisagem = largFinal > altFinal;
             if (deitado && !finalPaisagem) {
-                // Aparelho deitado, foto saiu em pé: desfaz o giro da tag.
-                rotExtra = exif === 6 ? -90 : exif === 8 ? 90 : (f.gamma < 0 ? 90 : -90);
+                // v98: aparelho deitado, foto em pé. O sinal do giro vem do
+                // LADO físico (gamma), não da tag EXIF: a tag reflete a tela
+                // travada em retrato e é a mesma dos dois lados — usar a tag
+                // (v96/v97) acertava um lado e deixava o outro de cabeça
+                // para baixo (foto do Renan 23/12 11:33, rotExtra +90 com
+                // gamma>0). Topo p/ esquerda (gamma<0): o "cima" da cena
+                // aponta p/ esquerda no quadro em pé, gira +90 (horário).
+                // Topo p/ direita (gamma>0): "cima" p/ direita, gira -90.
+                rotExtra = f.gamma < 0 ? 90 : -90;
                 motivo = 'fisica-deitado';
+            } else if (deitado && finalPaisagem) {
+                // Foto já deitada: só falta o 180 quando o lado físico é o
+                // oposto ao que a tag pressupõe (EXIF 1/6 pressupõem topo
+                // p/ esquerda; 3/8, topo p/ direita).
+                const tagTopoEsquerda = exif === 1 || exif === 6;
+                const tagTopoDireita = exif === 3 || exif === 8;
+                if ((tagTopoEsquerda && f.gamma > 0) || (tagTopoDireita && f.gamma < 0)) {
+                    rotExtra = 180;
+                    motivo = 'fisica-deitado-180';
+                }
             } else if (emPe && finalPaisagem) {
                 rotExtra = f.beta < 0 ? -90 : 90;
                 motivo = 'fisica-em-pe';
+            } else if (Math.abs(f.gamma) <= 45 && f.beta < -45 && !finalPaisagem) {
+                rotExtra = 180;   // aparelho em pé de cabeça para baixo
+                motivo = 'fisica-em-pe-180';
             }
         }
         return { exifManual, rotExtra, motivo };
@@ -583,6 +604,10 @@ document.addEventListener('error', (e) => {
         else if (decisao.rotExtra === 180) { ctx.translate(c.width, c.height); ctx.rotate(Math.PI); }
         if (decisao.exifManual) ctx.transform(...pdvMatrizExif(exif, vw, vh));
         ctx.drawImage(fonte, 0, 0, vw, vh);
+        // v98: zera a transformada — getContext devolve o MESMO contexto,
+        // e a faixa desenhada depois (desenharMarca) herdava o giro e
+        // saía vertical na lateral da foto (print do Renan 23/12 11:33).
+        ctx.setTransform(1, 0, 0, 1, 0, 0);
         return c;
     }
     async function pdvDecodificarFoto(blob, fisica) {
@@ -667,8 +692,11 @@ document.addEventListener('error', (e) => {
     }
     // Quadro do vídeo (fallback sem ImageCapture): o quadro já vem na
     // orientação da tela; só gira se o formato dele não combina com a
-    // posição física do aparelho. Aparelho deitado + quadro em pé: topo
-    // p/ esquerda (tela 90 / gamma<0) gira -90, topo p/ direita +90.
+    // posição física do aparelho. Aparelho deitado + quadro em pé: o
+    // "cima" da cena aponta p/ o topo do aparelho — topo p/ esquerda
+    // (tela 90 / gamma<0) gira +90, topo p/ direita (tela 270 / gamma>0)
+    // gira -90 (v98: sinal alinhado com a decisão do sensor; antes era
+    // o inverso e um dos lados saía de cabeça para baixo).
     // Aparelho em pé + quadro deitado: gira +90 (convenção do sensor
     // traseiro), ou -90 de cabeça para baixo (beta<0 / tela 180).
     function pdvCorrecaoRotacao(vw, vh, anguloTela, inc) {
@@ -676,15 +704,16 @@ document.addEventListener('error', (e) => {
         const deitado = anguloTela === 90 || anguloTela === 270
             || (inc && Math.abs(inc.gamma) > 45 && Math.abs(inc.beta) < 45);
         if (deitado && !quadroPaisagem) {
-            if (anguloTela === 90) return -90;
-            if (anguloTela === 270) return 90;
-            return inc.gamma < 0 ? -90 : 90;
+            if (inc && Math.abs(inc.gamma) > 45) return inc.gamma < 0 ? 90 : -90;
+            if (anguloTela === 90) return 90;
+            if (anguloTela === 270) return -90;
+            return inc && inc.gamma < 0 ? 90 : -90;
         }
         if (!deitado && quadroPaisagem) {
             if (anguloTela === 180 || (inc && inc.beta < -45)) return -90;
             return 90;
         }
-        if (anguloTela === 180) return 180;
+        if (anguloTela === 180 || (inc && Math.abs(inc.gamma) <= 45 && inc.beta < -45)) return 180;
         return 0;
     }
     // v97: nenhuma espera do obturador pode pendurar sem saída. takePhoto,
