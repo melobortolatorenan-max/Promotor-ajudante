@@ -17,7 +17,7 @@ document.addEventListener('error', (e) => {
         from "https://www.gstatic.com/firebasejs/10.14.1/firebase-messaging.js";
 
     /* ================= utilidades ================= */
-    const VERSAO_APP = 'v98';
+    const VERSAO_APP = 'v99';
     if (screen.orientation && screen.orientation.lock) screen.orientation.lock('portrait').catch(() => {});
     document.addEventListener('gesturestart', (e) => e.preventDefault());   // iOS: sem zoom de pinca no app
     const elVersao = document.getElementById('versao-login'); if (elVersao) elVersao.textContent = VERSAO_APP;
@@ -552,36 +552,33 @@ document.addEventListener('error', (e) => {
         let altFinal = exifManual ? d.bmpW : d.bmpH;
         let rotExtra = 0, motivo = exifManual ? 'exif-manual' : 'navegador';
         const f = d.fisica;
-        if (f && typeof f.gamma === 'number' && typeof f.beta === 'number') {
-            const deitado = Math.abs(f.gamma) > 45 && Math.abs(f.beta) < 45;
-            const emPe = Math.abs(f.gamma) <= 45 && Math.abs(f.beta) > 45;
+        if (f && f.lado) {
             const finalPaisagem = largFinal > altFinal;
+            const deitado = f.lado === 'topo-esquerda' || f.lado === 'topo-direita';
             if (deitado && !finalPaisagem) {
-                // v98: aparelho deitado, foto em pé. O sinal do giro vem do
-                // LADO físico (gamma), não da tag EXIF: a tag reflete a tela
-                // travada em retrato e é a mesma dos dois lados — usar a tag
-                // (v96/v97) acertava um lado e deixava o outro de cabeça
-                // para baixo (foto do Renan 23/12 11:33, rotExtra +90 com
-                // gamma>0). Topo p/ esquerda (gamma<0): o "cima" da cena
-                // aponta p/ esquerda no quadro em pé, gira +90 (horário).
-                // Topo p/ direita (gamma>0): "cima" p/ direita, gira -90.
-                rotExtra = f.gamma < 0 ? 90 : -90;
+                // Aparelho deitado, foto em pé: gira p/ paisagem. Topo p/
+                // esquerda gira +90 (horário), topo p/ direita gira -90
+                // (confirmado na foto do Renan 23/12 11:33, topo direita).
+                rotExtra = f.lado === 'topo-esquerda' ? 90 : -90;
                 motivo = 'fisica-deitado';
             } else if (deitado && finalPaisagem) {
-                // Foto já deitada: só falta o 180 quando o lado físico é o
-                // oposto ao que a tag pressupõe (EXIF 1/6 pressupõem topo
-                // p/ esquerda; 3/8, topo p/ direita).
-                const tagTopoEsquerda = exif === 1 || exif === 6;
-                const tagTopoDireita = exif === 3 || exif === 8;
-                if ((tagTopoEsquerda && f.gamma > 0) || (tagTopoDireita && f.gamma < 0)) {
-                    rotExtra = 180;
-                    motivo = 'fisica-deitado-180';
-                }
-            } else if (emPe && finalPaisagem) {
-                rotExtra = f.beta < 0 ? -90 : 90;
+                // Foto já deitada: 180 só quando o lado físico é o oposto
+                // ao que a tag EXIF pressupõe (1/6 topo esquerda; 3/8 topo
+                // direita) ou ao lado da tela no clique (90 topo esquerda;
+                // 270 topo direita).
+                const tagOposta = ((exif === 1 || exif === 6) && f.lado === 'topo-direita')
+                    || ((exif === 3 || exif === 8) && f.lado === 'topo-esquerda');
+                const telaOposta = (f.anguloTela === 90 && f.lado === 'topo-direita')
+                    || (f.anguloTela === 270 && f.lado === 'topo-esquerda');
+                if (tagOposta || telaOposta) { rotExtra = 180; motivo = 'fisica-deitado-180'; }
+            } else if (f.lado === 'retrato' && finalPaisagem) {
+                rotExtra = 90;
                 motivo = 'fisica-em-pe';
-            } else if (Math.abs(f.gamma) <= 45 && f.beta < -45 && !finalPaisagem) {
-                rotExtra = 180;   // aparelho em pé de cabeça para baixo
+            } else if (f.lado === 'cabeca-baixo' && finalPaisagem) {
+                rotExtra = -90;
+                motivo = 'fisica-em-pe';
+            } else if (f.lado === 'cabeca-baixo' && !finalPaisagem) {
+                rotExtra = 180;
                 motivo = 'fisica-em-pe-180';
             }
         }
@@ -614,7 +611,7 @@ document.addEventListener('error', (e) => {
         const cab = await pdvLerCabecalhoJpeg(blob);
         const bmp = await createImageBitmap(blob);
         const decisao = pdvDecisaoOrientacao({ exif: cab.exif, rawW: cab.rawW, rawH: cab.rawH, bmpW: bmp.width, bmpH: bmp.height, fisica: fisica || null });
-        const diag = { caminho: fisica ? 'sensor' : 'externa', exif: cab.exif, cru: cab.rawW + 'x' + cab.rawH, bitmap: bmp.width + 'x' + bmp.height, exifManual: decisao.exifManual, rotExtra: decisao.rotExtra, motivo: decisao.motivo, gamma: fisica ? Math.round(fisica.gamma) : null, beta: fisica ? Math.round(fisica.beta) : null, tela: fisica ? fisica.anguloTela : null };
+        const diag = { caminho: fisica ? 'sensor' : 'externa', exif: cab.exif, cru: cab.rawW + 'x' + cab.rawH, bitmap: bmp.width + 'x' + bmp.height, exifManual: decisao.exifManual, rotExtra: decisao.rotExtra, motivo: decisao.motivo, gamma: fisica && typeof fisica.gamma === 'number' ? Math.round(fisica.gamma) : null, beta: fisica && typeof fisica.beta === 'number' ? Math.round(fisica.beta) : null, tela: fisica ? fisica.anguloTela : null, lado: fisica ? fisica.lado : null, fonte: fisica ? fisica.fonte : null, idadeSensorMs: fisica ? fisica.idadeMs : null };
         return { bmp, exif: cab.exif, decisao, diag };
     }
     function pdvRegistrarDiag(diag) {
@@ -685,35 +682,88 @@ document.addEventListener('error', (e) => {
     // gamma -90 = topo do aparelho para a esquerda, +90 = para a direita.
     let pdvInclinacao = null;
     function pdvOuvirInclinacao() {
-        if (pdvOuvirInclinacao.on) return; pdvOuvirInclinacao.on = true;
+        if (pdvOuvirInclinacao.on) { pdvDiagOverlay(); return; }
+        pdvOuvirInclinacao.on = true;
         window.addEventListener('deviceorientation', (e) => {
-            if (typeof e.gamma === 'number' && typeof e.beta === 'number') pdvInclinacao = { gamma: e.gamma, beta: e.beta };
+            if (typeof e.gamma === 'number' && typeof e.beta === 'number') {
+                pdvInclinacao = { gamma: e.gamma, beta: e.beta, em: Date.now() };
+            }
         });
+        pdvDiagOverlay();
     }
-    // Quadro do vídeo (fallback sem ImageCapture): o quadro já vem na
-    // orientação da tela; só gira se o formato dele não combina com a
-    // posição física do aparelho. Aparelho deitado + quadro em pé: o
-    // "cima" da cena aponta p/ o topo do aparelho — topo p/ esquerda
-    // (tela 90 / gamma<0) gira +90, topo p/ direita (tela 270 / gamma>0)
-    // gira -90 (v98: sinal alinhado com a decisão do sensor; antes era
-    // o inverso e um dos lados saía de cabeça para baixo).
-    // Aparelho em pé + quadro deitado: gira +90 (convenção do sensor
-    // traseiro), ou -90 de cabeça para baixo (beta<0 / tela 180).
-    function pdvCorrecaoRotacao(vw, vh, anguloTela, inc) {
+    // v99: lado físico pelo VETOR GRAVIDADE, não por limiar gamma/beta.
+    // A v96-v98 exigiam |gamma|>45 E |beta|<45 p/ "deitado" e liam o
+    // sensor sem timestamp: valor velho/congelado vencia o ângulo da
+    // tela, e sensor morto + tela travada em retrato = giro 0, foto
+    // girada 90 com faixa horizontal (print do Renan 23/12 12:35).
+    // O vetor "cima" nas
+    // coordenadas do aparelho é contínuo: ux=-sen(gamma)cos(beta),
+    // uy=sen(beta). ux>0 topo p/ esquerda, ux<0 topo p/ direita,
+    // uy>0 retrato, uy<0 cabeça p/ baixo.
+    // Sensor só vale FRESCO (<=2s): valor velho/congelado não pode vencer
+    // o ângulo da tela. Sem sensor fresco, usa a tela (90 topo esquerda,
+    // 270 topo direita, 180 cabeça p/ baixo); tela em 0 sem sensor não
+    // prova nada (pode estar travada em retrato) -> lado null.
+    function pdvLadoFisico(inc, anguloTela, agora) {
+        const idadeMs = inc && typeof inc.em === 'number' ? Math.max(0, (agora || Date.now()) - inc.em) : null;
+        const base = { gamma: inc ? inc.gamma : null, beta: inc ? inc.beta : null, anguloTela, idadeMs };
+        if (inc && idadeMs !== null && idadeMs <= 2000) {
+            const g = inc.gamma * Math.PI / 180, b = inc.beta * Math.PI / 180;
+            const ux = -Math.sin(g) * Math.cos(b), uy = Math.sin(b);
+            let lado = null;
+            if (Math.abs(ux) > 0.5 && Math.abs(ux) >= Math.abs(uy)) lado = ux > 0 ? 'topo-esquerda' : 'topo-direita';
+            else if (uy > 0.5) lado = 'retrato';
+            else if (uy < -0.5) lado = 'cabeca-baixo';
+            if (lado) return { ...base, lado, fonte: 'sensor' };
+            return { ...base, lado: null, fonte: 'sensor-plano' };
+        }
+        if (anguloTela === 90) return { ...base, lado: 'topo-esquerda', fonte: 'tela' };
+        if (anguloTela === 270) return { ...base, lado: 'topo-direita', fonte: 'tela' };
+        if (anguloTela === 180) return { ...base, lado: 'cabeca-baixo', fonte: 'tela' };
+        return { ...base, lado: null, fonte: inc ? 'sensor-velho' : 'sem-sensor' };
+    }
+    // Diagnóstico VISÍVEL temporário (v99): canto da câmera com os
+    // valores reais do aparelho, p/ o Renan mandar print. Remover
+    // depois que ele confirmar os dois lados deitados + em pé.
+    function pdvDiagTexto(d) {
+        if (!d) return '';
+        const n = (v) => v === null || v === undefined ? '-' : v;
+        return `diag ${VERSAO_APP} ${n(d.caminho)} lado=${n(d.lado)} fonte=${n(d.fonte)} g=${n(d.gamma)} b=${n(d.beta)} tela=${n(d.tela)} exif=${n(d.exif)} giro=${n(d.rotExtra !== undefined ? d.rotExtra : d.correcao)} idade=${n(d.idadeSensorMs)}ms final=${n(d.final)}`;
+    }
+    function pdvDiagOverlay() {
+        const box = $('#pdv'); if (!box) return;
+        let el = document.getElementById('pdv-diag');
+        if (!el) {
+            el = document.createElement('div');
+            el.id = 'pdv-diag';
+            el.style.cssText = 'position:absolute;top:6px;left:6px;z-index:60;background:rgba(0,0,0,.65);color:#fbbf24;font:10px monospace;padding:3px 6px;border-radius:6px;pointer-events:none;max-width:92vw';
+            box.appendChild(el);
+        }
+        const pintar = () => {
+            if (!el.isConnected) return;
+            const anguloTela = (screen.orientation && typeof screen.orientation.angle === 'number') ? screen.orientation.angle : -1;
+            const f = pdvLadoFisico(pdvInclinacao, anguloTela);
+            const v = $('#pdv-video');
+            el.textContent = `diag ${VERSAO_APP} lado=${f.lado || '-'} fonte=${f.fonte} g=${f.gamma === null ? '-' : Math.round(f.gamma)} b=${f.beta === null ? '-' : Math.round(f.beta)} tela=${anguloTela} idade=${f.idadeMs === null ? '-' : f.idadeMs}ms video=${v && v.videoWidth ? v.videoWidth + 'x' + v.videoHeight : '-'}`;
+            setTimeout(pintar, 500);
+        };
+        pintar();
+    }
+    // Quadro do vídeo (fallback sem ImageCapture): gira só se o formato
+    // do quadro não combina com o lado físico (pdvLadoFisico).
+    function pdvCorrecaoRotacao(vw, vh, anguloTela, fisica) {
         const quadroPaisagem = vw > vh;
-        const deitado = anguloTela === 90 || anguloTela === 270
-            || (inc && Math.abs(inc.gamma) > 45 && Math.abs(inc.beta) < 45);
-        if (deitado && !quadroPaisagem) {
-            if (inc && Math.abs(inc.gamma) > 45) return inc.gamma < 0 ? 90 : -90;
-            if (anguloTela === 90) return 90;
-            if (anguloTela === 270) return -90;
-            return inc && inc.gamma < 0 ? 90 : -90;
+        const lado = fisica ? fisica.lado : null;
+        const deitado = lado === 'topo-esquerda' || lado === 'topo-direita';
+        if (deitado && !quadroPaisagem) return lado === 'topo-esquerda' ? 90 : -90;
+        if (deitado && quadroPaisagem) {
+            // quadro já deitado: 180 se a tela estava no lado oposto ao físico
+            if ((anguloTela === 90 && lado === 'topo-direita') || (anguloTela === 270 && lado === 'topo-esquerda')) return 180;
+            return 0;
         }
-        if (!deitado && quadroPaisagem) {
-            if (anguloTela === 180 || (inc && inc.beta < -45)) return -90;
-            return 90;
-        }
-        if (anguloTela === 180 || (inc && Math.abs(inc.gamma) <= 45 && inc.beta < -45)) return 180;
+        if (lado === 'retrato' && quadroPaisagem) return 90;
+        if (lado === 'cabeca-baixo' && quadroPaisagem) return -90;
+        if (lado === 'cabeca-baixo' && !quadroPaisagem) return 180;
         return 0;
     }
     // v97: nenhuma espera do obturador pode pendurar sem saída. takePhoto,
@@ -763,8 +813,7 @@ document.addEventListener('error', (e) => {
         // ImageCapture (ou se falhar/demorar), quadro do vídeo com a
         // correção por formato x posição física. A faixa só entra depois,
         // sobre o canvas já na orientação final.
-        const fisica = inclinacaoClique ? { ...inclinacaoClique, anguloTela }
-            : (anguloTela === 90 || anguloTela === 270) ? { gamma: anguloTela === 90 ? -80 : 80, beta: 0, anguloTela } : null;
+        const fisica = pdvLadoFisico(inclinacaoClique, anguloTela);
         let dec = decExt, diag = decExt ? decExt.diag : null;
         if (!dec && window.ImageCapture && pdv.stream) {
             try {
@@ -785,9 +834,9 @@ document.addEventListener('error', (e) => {
             }
             const fonte = quadro || v;
             const vw = quadro ? quadro.width : v.videoWidth, vh = quadro ? quadro.height : v.videoHeight;
-            const correcao = pdvCorrecaoRotacao(vw, vh, anguloTela, inclinacaoClique);
+            const correcao = pdvCorrecaoRotacao(vw, vh, anguloTela, fisica);
             c = pdvDesenharOrientado(fonte, 1, { exifManual: false, rotExtra: correcao });
-            diag = { caminho: 'video', quadro: vw + 'x' + vh, correcao, gamma: inclinacaoClique ? Math.round(inclinacaoClique.gamma) : null, beta: inclinacaoClique ? Math.round(inclinacaoClique.beta) : null, tela: anguloTela };
+            diag = { caminho: 'video', quadro: vw + 'x' + vh, correcao, gamma: typeof fisica.gamma === 'number' ? Math.round(fisica.gamma) : null, beta: typeof fisica.beta === 'number' ? Math.round(fisica.beta) : null, tela: anguloTela, lado: fisica.lado, fonte: fisica.fonte, idadeSensorMs: fisica.idadeMs };
             if (quadro && quadro.close) quadro.close();
         }
         diag = { ...diag, final: c.width + 'x' + c.height };
@@ -1051,6 +1100,7 @@ document.addEventListener('error', (e) => {
             return `<div class="text-[9px] text-gray-500 font-black uppercase mt-4 mb-2">${g}</div><div class="grid grid-cols-2 gap-3">` + fs.map(f => { const sel = pdvSel.has(f.id); return `<div data-pdv-foto="${esc(f.id)}" class="relative card-app p-1 select-none ${sel ? 'outline outline-2 outline-green-500' : ''}" style="-webkit-touch-callout:none"><img src="${f.dataUrl}" class="w-full rounded-lg pointer-events-none" alt="Foto PDV" draggable="false">
             ${pdvSelModo ? `<span class="absolute top-2 left-2 w-7 h-7 rounded-full ${sel ? 'bg-green-600 text-white' : 'bg-black/80 text-gray-400'} font-black flex items-center justify-center text-sm">${sel ? '✓' : ''}</span>` : ''}
             <div class="text-[10px] px-1 py-1"><span class="text-red-400 font-bold">${pdvRestante(f.expiraEm)}</span></div>
+            ${f.diag ? `<div class="text-[9px] px-1 pb-1 text-amber-400/90" style="font-family:monospace;word-break:break-all">${esc(pdvDiagTexto(f.diag))}</div>` : ''}
             <div class="flex gap-1"><button data-act="pdvFotoCompartilhar" data-id="${esc(f.id)}" class="flex-1 py-2 rounded-lg bg-green-600 text-white text-[10px] font-black uppercase">WhatsApp</button>
             <button data-act="pdvFotoSalvar" data-id="${esc(f.id)}" class="flex-1 py-2 rounded-lg bg-amber-500 text-black text-[10px] font-black uppercase">⬇ Salvar</button></div>
             <button data-act="pdvFotoExcluir" data-id="${esc(f.id)}" class="absolute top-2 right-2 w-7 h-7 rounded-full bg-black/80 text-red-500 font-black" aria-label="Excluir foto">✕</button></div>`; }).join('') + '</div>';
