@@ -17,7 +17,7 @@ document.addEventListener('error', (e) => {
         from "https://www.gstatic.com/firebasejs/10.14.1/firebase-messaging.js";
 
     /* ================= utilidades ================= */
-    const VERSAO_APP = 'v95';
+    const VERSAO_APP = 'v96';
     if (screen.orientation && screen.orientation.lock) screen.orientation.lock('portrait').catch(() => {});
     document.addEventListener('gesturestart', (e) => e.preventDefault());   // iOS: sem zoom de pinca no app
     const elVersao = document.getElementById('versao-login'); if (elVersao) elVersao.textContent = VERSAO_APP;
@@ -468,61 +468,140 @@ document.addEventListener('error', (e) => {
         inp.value = '';
         inp.click();
     }
-    // Orientação EXIF da foto (1 normal, 3 de cabeça para baixo, 6 girada
-    // 90° horário, 8 girada 90° anti-horário). É a posição real em que a
-    // foto foi tirada, gravada pelo sensor — vale para a câmera nativa e
-    // para a foto do ImageCapture da câmera interna.
-    async function pdvExifOrientacao(blob) {
+    // Orientação EXIF da foto (1 normal, 2/4/5/7 espelhadas, 3 de cabeça
+    // para baixo, 6 girada 90° horário, 8 girada 90° anti-horário).
+    // v96: a v95 decodificava com imageOrientation:'none'/'from-image' e
+    // comparava dimensões — 'none' nem existe mais no enum atual (lança
+    // erro) e a comparação falhava no POCO: foto DEITADA (paisagem) saía
+    // girada 90° em pé, com a faixa já na orientação errada. Agora:
+    // 1) lê EXIF + dimensões cruas do JPEG (SOF) direto dos bytes;
+    // 2) decodifica UMA vez no padrão do navegador (que aplica o EXIF);
+    // 3) se as dimensões do bitmap são as cruas (navegador NÃO aplicou e
+    //    a tag troca largura/altura), aplica a transformada EXIF no canvas;
+    // 4) na câmera interna, reconcilia com a posição FÍSICA do aparelho no
+    //    clique: com a tela travada em retrato no PWA, o sensor grava tag
+    //    de retrato (6/8) mesmo com o aparelho deitado e os pixels já em
+    //    paisagem — aplicar a tag gira a paisagem para em pé. Se o formato
+    //    final não combina com a posição física, desfaz o giro da tag.
+    async function pdvLerCabecalhoJpeg(blob) {
+        const out = { exif: 1, rawW: 0, rawH: 0 };
         try {
-            const buf = new DataView(await blob.slice(0, 131072).arrayBuffer());
-            if (buf.byteLength < 4 || buf.getUint16(0) !== 0xFFD8) return 1;
+            const buf = new DataView(await blob.slice(0, 262144).arrayBuffer());
+            if (buf.byteLength < 4 || buf.getUint16(0) !== 0xFFD8) return out;
             let off = 2;
             while (off + 4 <= buf.byteLength) {
                 const marcador = buf.getUint16(off);
-                if (marcador === 0xFFE1) {
+                if ((marcador & 0xFF00) !== 0xFF00 || marcador === 0xFFDA) break;
+                const tam = buf.getUint16(off + 2);
+                if (tam < 2) break;
+                if (marcador === 0xFFE1 && off + 10 <= buf.byteLength
+                    && buf.getUint32(off + 4) === 0x45786966) {   // APP1 "Exif"
                     const tiff = off + 10;
-                    if (buf.getUint32(off + 4) !== 0x45786966) return 1;   // "Exif"
                     const little = buf.getUint16(tiff) === 0x4949;
-                    const ifd = tiff + buf.getUint32(tiff + 4, little);
-                    const n = buf.getUint16(ifd, little);
-                    for (let i = 0; i < n; i++) {
-                        const e = ifd + 2 + i * 12;
-                        if (buf.getUint16(e, little) === 0x0112) return buf.getUint16(e + 8, little) || 1;
+                    let ifd = tiff + buf.getUint32(tiff + 4, little);
+                    for (let volta = 0; volta < 2 && ifd + 2 <= buf.byteLength; volta++) {
+                        const n = buf.getUint16(ifd, little);
+                        for (let i = 0; i < n; i++) {
+                            const e = ifd + 2 + i * 12;
+                            if (e + 12 > buf.byteLength) break;
+                            if (buf.getUint16(e, little) === 0x0112) out.exif = buf.getUint16(e + 8, little) || 1;
+                        }
+                        const prox = ifd + 2 + n * 12;
+                        if (out.exif !== 1 || prox + 4 > buf.byteLength) break;
+                        const proxOff = buf.getUint32(prox, little);
+                        if (!proxOff) break;
+                        ifd = tiff + proxOff;
                     }
-                    return 1;
+                } else if (marcador >= 0xFFC0 && marcador <= 0xFFCF
+                    && marcador !== 0xFFC4 && marcador !== 0xFFC8 && marcador !== 0xFFCC) {
+                    out.rawH = buf.getUint16(off + 5);   // SOF: dimensões cruas
+                    out.rawW = buf.getUint16(off + 7);
+                    break;
                 }
-                if ((marcador & 0xFF00) !== 0xFF00) return 1;
-                off += 2 + buf.getUint16(off + 2);
+                off += 2 + tam;
             }
         } catch (_) {}
-        return 1;
+        return out;
     }
-    const pdvCorrecaoExif = (exif) => exif === 3 ? 180 : exif === 6 ? 90 : exif === 8 ? -90 : 0;
-    // Decodifica SEM aplicar o EXIF (a correção é feita no canvas, igual em
-    // todo aparelho). Se o navegador ignorar a opção e já entregar girado,
-    // as dimensões denunciam e a correção não é aplicada em dobro.
-    async function pdvBitmapSemExif(blob) {
-        const exif = await pdvExifOrientacao(blob);
-        let bmp = null;
-        try { bmp = await createImageBitmap(blob, { imageOrientation: 'none' }); }
-        catch (_) { bmp = await createImageBitmap(blob); }
-        let correcao = pdvCorrecaoExif(exif);
-        if (correcao === 90 || correcao === -90) {
-            try {
-                const girado = await createImageBitmap(blob, { imageOrientation: 'from-image' });
-                const jaGirado = girado.width === bmp.width && girado.height === bmp.height;
-                if (girado.close) girado.close();
-                if (jaGirado) correcao = 0;
-            } catch (_) {}
+    // Matriz da transformada EXIF (pixels crus -> exibição), 1..8.
+    function pdvMatrizExif(exif, W, H) {
+        switch (exif) {
+            case 2: return [-1, 0, 0, 1, W, 0];
+            case 3: return [-1, 0, 0, -1, W, H];
+            case 4: return [1, 0, 0, -1, 0, H];
+            case 5: return [0, 1, 1, 0, 0, 0];
+            case 6: return [0, 1, -1, 0, H, 0];
+            case 7: return [0, -1, -1, 0, H, W];
+            case 8: return [0, -1, 1, 0, 0, W];
+            default: return [1, 0, 0, 1, 0, 0];
         }
-        return { bmp, correcao };
+    }
+    // Decisão pura (testável): precisa aplicar EXIF na mão? giro extra p/
+    // reconciliar com a posição física? fisica=null fora da câmera interna.
+    function pdvDecisaoOrientacao(d) {
+        const exif = d.exif || 1;
+        const troca = exif >= 5 && exif <= 8;
+        const cruIgual = d.rawW > 0 && d.bmpW === d.rawW && d.bmpH === d.rawH;
+        // Navegador moderno já aplica o EXIF ao decodificar. Só aplica na
+        // mão se a tag troca os lados e o bitmap veio nas dimensões cruas
+        // (prova de que ele NÃO aplicou). Sem troca de lados (1-4) não dá
+        // para provar pelas dimensões: confia no navegador, sem giro dobro.
+        const exifManual = troca && cruIgual;
+        let largFinal = exifManual ? d.bmpH : d.bmpW;
+        let altFinal = exifManual ? d.bmpW : d.bmpH;
+        let rotExtra = 0, motivo = exifManual ? 'exif-manual' : 'navegador';
+        const f = d.fisica;
+        if (f && typeof f.gamma === 'number' && typeof f.beta === 'number') {
+            const deitado = Math.abs(f.gamma) > 45 && Math.abs(f.beta) < 45;
+            const emPe = Math.abs(f.gamma) <= 45 && Math.abs(f.beta) > 45;
+            const finalPaisagem = largFinal > altFinal;
+            if (deitado && !finalPaisagem) {
+                // Aparelho deitado, foto saiu em pé: desfaz o giro da tag.
+                rotExtra = exif === 6 ? -90 : exif === 8 ? 90 : (f.gamma < 0 ? 90 : -90);
+                motivo = 'fisica-deitado';
+            } else if (emPe && finalPaisagem) {
+                rotExtra = f.beta < 0 ? -90 : 90;
+                motivo = 'fisica-em-pe';
+            }
+        }
+        return { exifManual, rotExtra, motivo };
+    }
+    // Desenha a fonte já na orientação final (EXIF manual se preciso +
+    // giro extra), devolvendo o canvas pronto para a faixa.
+    function pdvDesenharOrientado(fonte, exif, decisao) {
+        const vw = fonte.width, vh = fonte.height;
+        const troca = decisao.exifManual && exif >= 5 && exif <= 8;
+        const largMeio = troca ? vh : vw, altMeio = troca ? vw : vh;
+        const gira = decisao.rotExtra === 90 || decisao.rotExtra === -90;
+        const c = document.createElement('canvas');
+        c.width = gira ? altMeio : largMeio;
+        c.height = gira ? largMeio : altMeio;
+        const ctx = c.getContext('2d');
+        ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
+        if (decisao.rotExtra === 90) { ctx.translate(c.width, 0); ctx.rotate(Math.PI / 2); }
+        else if (decisao.rotExtra === -90) { ctx.translate(0, c.height); ctx.rotate(-Math.PI / 2); }
+        else if (decisao.rotExtra === 180) { ctx.translate(c.width, c.height); ctx.rotate(Math.PI); }
+        if (decisao.exifManual) ctx.transform(...pdvMatrizExif(exif, vw, vh));
+        ctx.drawImage(fonte, 0, 0, vw, vh);
+        return c;
+    }
+    async function pdvDecodificarFoto(blob, fisica) {
+        const cab = await pdvLerCabecalhoJpeg(blob);
+        const bmp = await createImageBitmap(blob);
+        const decisao = pdvDecisaoOrientacao({ exif: cab.exif, rawW: cab.rawW, rawH: cab.rawH, bmpW: bmp.width, bmpH: bmp.height, fisica: fisica || null });
+        const diag = { caminho: fisica ? 'sensor' : 'externa', exif: cab.exif, cru: cab.rawW + 'x' + cab.rawH, bitmap: bmp.width + 'x' + bmp.height, exifManual: decisao.exifManual, rotExtra: decisao.rotExtra, motivo: decisao.motivo, gamma: fisica ? Math.round(fisica.gamma) : null, beta: fisica ? Math.round(fisica.beta) : null, tela: fisica ? fisica.anguloTela : null };
+        return { bmp, exif: cab.exif, decisao, diag };
+    }
+    function pdvRegistrarDiag(diag) {
+        try { localStorage.setItem('pdv_diag_ultima_foto', JSON.stringify({ ...diag, em: new Date().toISOString(), versao: VERSAO_APP })); } catch (_) {}
+        console.info('[Foto PDV diag]', diag);
     }
     async function pdvArquivoEscolhido(ev) {
         const f = ev.target.files && ev.target.files[0];
         if (!f) return;
         try {
-            const { bmp, correcao } = await pdvBitmapSemExif(f);
-            await pdvCapturar({ bmp, correcao });
+            const dec = await pdvDecodificarFoto(f, null);
+            await pdvCapturar({ dec });
         } catch (e) { console.warn('foto PDV:', e); aviso('Não consegui usar essa foto. Tente de novo.', { soConfirmar: true }); }
     }
     // Relatório em PDF: abre a versão para imprimir; no celular, escolha "Salvar como PDF"
@@ -586,18 +665,26 @@ document.addEventListener('error', (e) => {
             if (typeof e.gamma === 'number' && typeof e.beta === 'number') pdvInclinacao = { gamma: e.gamma, beta: e.beta };
         });
     }
-    // v86 SEM dupla correção: quadro já paisagem (w>h) NUNCA gira — a cena
-    // já vem em pé e girar de novo é o que deixava de cabeça para baixo.
-    // Só gira quadro retrato com aparelho deitado (tela paisagem ou sensor),
-    // sinal: topo p/ esquerda (tela 90 / gamma<0) corrige -90; topo p/
-    // direita (tela 270 / gamma>0) corrige +90. Carimbo desenhado depois,
-    // sempre na base da foto final.
+    // Quadro do vídeo (fallback sem ImageCapture): o quadro já vem na
+    // orientação da tela; só gira se o formato dele não combina com a
+    // posição física do aparelho. Aparelho deitado + quadro em pé: topo
+    // p/ esquerda (tela 90 / gamma<0) gira -90, topo p/ direita +90.
+    // Aparelho em pé + quadro deitado: gira +90 (convenção do sensor
+    // traseiro), ou -90 de cabeça para baixo (beta<0 / tela 180).
     function pdvCorrecaoRotacao(vw, vh, anguloTela, inc) {
-        if (vw > vh) return 0;
+        const quadroPaisagem = vw > vh;
+        const deitado = anguloTela === 90 || anguloTela === 270
+            || (inc && Math.abs(inc.gamma) > 45 && Math.abs(inc.beta) < 45);
+        if (deitado && !quadroPaisagem) {
+            if (anguloTela === 90) return -90;
+            if (anguloTela === 270) return 90;
+            return inc.gamma < 0 ? -90 : 90;
+        }
+        if (!deitado && quadroPaisagem) {
+            if (anguloTela === 180 || (inc && inc.beta < -45)) return -90;
+            return 90;
+        }
         if (anguloTela === 180) return 180;
-        if (anguloTela === 90) return -90;
-        if (anguloTela === 270) return 90;
-        if (inc && Math.abs(inc.gamma) > 45 && Math.abs(inc.beta) < 45) return inc.gamma < 0 ? -90 : 90;
         return 0;
     }
     async function pdvCapturar(externa) {
@@ -607,8 +694,7 @@ document.addEventListener('error', (e) => {
             : (window.innerWidth > window.innerHeight ? 90 : 0);
         const inclinacaoClique = pdvInclinacao ? { ...pdvInclinacao } : null;
         if (!userInfo) return pdvCapturarPublica(externa);
-        const imgExt = externa && externa.bmp ? externa.bmp : null;
-        const correcaoExt = externa && typeof externa.correcao === 'number' ? externa.correcao : 0;
+        const decExt = externa && externa.dec ? externa.dec : null;
         if (!pdvLojaValida()) { pdvListaLojas(null); return; }   // janela de 30 min terminou: pergunta a loja de novo
         const campoNome = $('#pdv-nome-box').classList.contains('hidden') ? '' : $('#pdv-nome').value.trim();
         const nome = (campoNome || (userInfo && userInfo.displayName) || '').slice(0, 40);
@@ -617,41 +703,44 @@ document.addEventListener('error', (e) => {
         if (marcasFoto.length > 1 && !pdvMarca) { pdvMarcaAbrir(); return aviso('Selecione a marca da foto antes de fotografar.', { soConfirmar: true }); }
         const marcaFoto = pdvMarca ? { ...pdvMarca } : (marcasFoto.length === 1 ? { id: marcasFoto[0].id, nome: String(marcasFoto[0].nome).trim() } : null);
         const v = $('#pdv-video');
-        if (!imgExt && !v.videoWidth) return;
-        // Câmera interna: foto de verdade do sensor (ImageCapture) com a
-        // orientação EXIF — a mesma referência da câmera nativa. Era o
-        // quadro do vídeo + adivinhação pela tela/sensor que deixava uma
-        // foto certa e outra deitada. Sem ImageCapture (ou se falhar/
-        // demorar), cai para o quadro do vídeo com a correção antiga.
-        let quadro = imgExt, correcaoSensor = imgExt ? correcaoExt : null;
-        if (!quadro && window.ImageCapture && pdv.stream) {
+        if (!decExt && !v.videoWidth) return;
+        // Câmera interna: foto do sensor (ImageCapture) decodificada com
+        // reconciliação EXIF + posição física (pdvDecodificarFoto). Sem
+        // ImageCapture (ou se falhar/demorar), quadro do vídeo com a
+        // correção por formato x posição física. A faixa só entra depois,
+        // sobre o canvas já na orientação final.
+        const fisica = inclinacaoClique ? { ...inclinacaoClique, anguloTela }
+            : (anguloTela === 90 || anguloTela === 270) ? { gamma: anguloTela === 90 ? -80 : 80, beta: 0, anguloTela } : null;
+        let dec = decExt, diag = decExt ? decExt.diag : null;
+        if (!dec && window.ImageCapture && pdv.stream) {
             try {
                 const track = pdv.stream.getVideoTracks()[0];
                 const fotoBlob = await Promise.race([
                     new ImageCapture(track).takePhoto(),
                     new Promise((_, rej) => setTimeout(() => rej(new Error('takePhoto demorou')), 3500)),
                 ]);
-                const dec = await pdvBitmapSemExif(fotoBlob);
-                quadro = dec.bmp; correcaoSensor = dec.correcao;
-            } catch (e) { console.warn('takePhoto PDV (usando quadro do vídeo):', e); quadro = null; correcaoSensor = null; }
+                dec = await pdvDecodificarFoto(fotoBlob, fisica);
+                diag = dec.diag;
+            } catch (e) { console.warn('takePhoto PDV (usando quadro do vídeo):', e); dec = null; }
         }
-        if (!quadro && 'createImageBitmap' in window) {
-            try { quadro = await createImageBitmap(v); } catch (e) { quadro = null; }
+        let c;
+        if (dec) {
+            c = pdvDesenharOrientado(dec.bmp, dec.exif, dec.decisao);
+            if (dec.bmp.close) dec.bmp.close();
+        } else {
+            let quadro = null;
+            if ('createImageBitmap' in window) {
+                try { quadro = await createImageBitmap(v); } catch (e) { quadro = null; }
+            }
+            const fonte = quadro || v;
+            const vw = quadro ? quadro.width : v.videoWidth, vh = quadro ? quadro.height : v.videoHeight;
+            const correcao = pdvCorrecaoRotacao(vw, vh, anguloTela, inclinacaoClique);
+            c = pdvDesenharOrientado(fonte, 1, { exifManual: false, rotExtra: correcao });
+            diag = { caminho: 'video', quadro: vw + 'x' + vh, correcao, gamma: inclinacaoClique ? Math.round(inclinacaoClique.gamma) : null, beta: inclinacaoClique ? Math.round(inclinacaoClique.beta) : null, tela: anguloTela };
+            if (quadro && quadro.close) quadro.close();
         }
-        let fonte = quadro || v, FW = quadro ? quadro.width : v.videoWidth, FH = quadro ? quadro.height : v.videoHeight;
-        const vw = FW, vh = FH;
-        let correcao = correcaoSensor !== null ? correcaoSensor : pdvCorrecaoRotacao(vw, vh, anguloTela, inclinacaoClique);
-        const W0 = (correcao === 90 || correcao === -90) ? vh : vw, H0 = (correcao === 90 || correcao === -90) ? vw : vh;
-        const c = $('#pdv-canvas'); c.width = W0; c.height = H0;
-        const ctx = c.getContext('2d');
-        ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
-        ctx.save();
-        if (correcao === 90) { ctx.translate(W0, 0); ctx.rotate(Math.PI / 2); }
-        else if (correcao === -90) { ctx.translate(0, H0); ctx.rotate(-Math.PI / 2); }
-        else if (correcao === 180) { ctx.translate(W0, H0); ctx.rotate(Math.PI); }
-        ctx.drawImage(fonte, 0, 0, vw, vh);
-        ctx.restore();
-        if (quadro && quadro.close) quadro.close();
+        diag = { ...diag, final: c.width + 'x' + c.height };
+        pdvRegistrarDiag(diag);
         const criadoEm = Date.now();
         // faixa queimada na foto final (ja com a orientacao corrigida);
         // exibicao, salvar e compartilhar usam o mesmo blob com faixa.
@@ -669,7 +758,7 @@ document.addEventListener('error', (e) => {
         pdv.nomeArq = `Promotor Ajudante - foto pdv - ${stamp}.jpg`;
         pdv.legenda = pdvLegendaFoto({ marcaNome: marcaFoto ? marcaFoto.nome : '', lojaNome: pdvLoja ? pdvLoja.nome : '', promotorNome: nome, criadoEm });
         // salvamento em segundo plano: a câmera fica aberta e já libera a próxima foto
-        pdvEnfileirar({ blob: pdv.blob, nomeArq: pdv.nomeArq, lojaId: pdvLoja ? pdvLoja.lojaId : '', lojaNome: pdvLoja ? pdvLoja.nome : '', marcaId: marcaFoto ? marcaFoto.id : '', marcaNome: marcaFoto ? marcaFoto.nome : '', promotorNome: nome, legenda: pdv.legenda, prazoHoras: pdvPrazoHoras(), criadoEm });
+        pdvEnfileirar({ diag, blob: pdv.blob, nomeArq: pdv.nomeArq, lojaId: pdvLoja ? pdvLoja.lojaId : '', lojaNome: pdvLoja ? pdvLoja.nome : '', marcaId: marcaFoto ? marcaFoto.id : '', marcaNome: marcaFoto ? marcaFoto.nome : '', promotorNome: nome, legenda: pdv.legenda, prazoHoras: pdvPrazoHoras(), criadoEm });
         if (marcasFoto.length > 1 && !pdvMarcaFixa) { pdvMarca = null; pdvMarcaRender(); } // obriga escolher a marca de novo na proxima foto (menos vindo da tela da marca)
         $('#pdv-share').classList.remove('invisible');
         if (navigator.vibrate) navigator.vibrate(30);
@@ -678,13 +767,13 @@ document.addEventListener('error', (e) => {
     // Foto PDV sem login: sem loja, sem nome e sem registro de visita.
     // Carimbo: faixa escura com a logo do app, data e hora.
     async function pdvCapturarPublica(externa) {
-        const img = externa && externa.bmp ? externa.bmp : null;
-        if (!img) return aviso('Não consegui usar essa foto. Tente de novo.', { soConfirmar: true });
-        const W0 = img.width, H0 = img.height;
-        const c = document.createElement('canvas'); c.width = W0; c.height = H0;
+        const dec = externa && externa.dec ? externa.dec : null;
+        if (!dec) return aviso('Não consegui usar essa foto. Tente de novo.', { soConfirmar: true });
+        const c = pdvDesenharOrientado(dec.bmp, dec.exif, dec.decisao);
+        if (dec.bmp.close) dec.bmp.close();
+        pdvRegistrarDiag({ ...dec.diag, final: c.width + 'x' + c.height });
+        const W0 = c.width, H0 = c.height;
         const ctx = c.getContext('2d');
-        ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
-        ctx.drawImage(img, 0, 0, W0, H0);
         const logo = logoParaMarca();
         if (!logo.complete) await new Promise(r => { logo.onload = r; logo.onerror = r; });
         const pad = Math.round(W0 * 0.025), fs = Math.round(W0 * 0.045), linha = Math.round(W0 * 0.012);
@@ -840,7 +929,7 @@ document.addEventListener('error', (e) => {
             const agora = item.criadoEm || Date.now();
             // mesma coleção dos planogramas (já permitida nas regras), marcada como PDV.
             // doc com o id da fila: tentar de novo (offline/fechar o app) nao duplica a foto
-            await setDoc(doc(db, 'users', item.uid || uid, 'planogramas', item.id), { tipo: 'pdv', lojaId: item.lojaId, lojaNome: item.lojaNome, marcaId: item.marcaId || '', marcaNome: item.marcaNome || '', promotorNome: item.promotorNome || '', legenda: item.legenda || pdvLegendaFoto(item), nomeArq: item.nomeArq, dataUrl, criadoEm: agora, expiraEm: agora + item.prazoHoras * 3600000 });
+            await setDoc(doc(db, 'users', item.uid || uid, 'planogramas', item.id), { tipo: 'pdv', lojaId: item.lojaId, lojaNome: item.lojaNome, marcaId: item.marcaId || '', marcaNome: item.marcaNome || '', promotorNome: item.promotorNome || '', legenda: item.legenda || pdvLegendaFoto(item), nomeArq: item.nomeArq, diag: item.diag || null, dataUrl, criadoEm: agora, expiraEm: agora + item.prazoHoras * 3600000 });
             return true;
         } catch (e) { console.error('upload foto PDV:', e); return false; }
     }
