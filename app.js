@@ -17,7 +17,7 @@ document.addEventListener('error', (e) => {
         from "https://www.gstatic.com/firebasejs/10.14.1/firebase-messaging.js";
 
     /* ================= utilidades ================= */
-    const VERSAO_APP = 'v96';
+    const VERSAO_APP = 'v97';
     if (screen.orientation && screen.orientation.lock) screen.orientation.lock('portrait').catch(() => {});
     document.addEventListener('gesturestart', (e) => e.preventDefault());   // iOS: sem zoom de pinca no app
     const elVersao = document.getElementById('versao-login'); if (elVersao) elVersao.textContent = VERSAO_APP;
@@ -687,7 +687,32 @@ document.addEventListener('error', (e) => {
         if (anguloTela === 180) return 180;
         return 0;
     }
+    // v97: nenhuma espera do obturador pode pendurar sem saída. takePhoto,
+    // decodificação e toBlob têm limite; estourando, cai para o quadro do
+    // vídeo ou mostra erro visível — nunca silêncio (a v95/v96 quebravam
+    // no clique: desenharMarca recebia um ctx que não existia no escopo,
+    // ReferenceError engolido pela promise sem catch do botão).
+    function pdvComTimeout(promessa, ms, rotulo) {
+        return Promise.race([promessa, new Promise((_, rej) => setTimeout(() => rej(new Error(rotulo + ' demorou')), ms))]);
+    }
+    let pdvCapturando = false;
     async function pdvCapturar(externa) {
+        if (pdvCapturando) return;   // anti-toque-duplo, liberado no finally
+        pdvCapturando = true;
+        const obturador = document.querySelector('[data-act="pdvCapturar"]');
+        if (obturador) { obturador.disabled = true; obturador.style.opacity = '0.5'; }
+        try {
+            await pdvCapturarInterna(externa);
+        } catch (e) {
+            console.error('capturar foto PDV:', e);
+            try { pdvRegistrarDiag({ caminho: 'erro', erro: String(e && e.message || e) }); } catch (_) {}
+            aviso('Não consegui tirar a foto. Tente de novo.', { soConfirmar: true });
+        } finally {
+            pdvCapturando = false;
+            if (obturador) { obturador.disabled = false; obturador.style.opacity = ''; }
+        }
+    }
+    async function pdvCapturarInterna(externa) {
         // posição do aparelho no instante do clique, antes de qualquer espera
         const anguloTela = (screen.orientation && typeof screen.orientation.angle === 'number')
             ? screen.orientation.angle
@@ -715,11 +740,8 @@ document.addEventListener('error', (e) => {
         if (!dec && window.ImageCapture && pdv.stream) {
             try {
                 const track = pdv.stream.getVideoTracks()[0];
-                const fotoBlob = await Promise.race([
-                    new ImageCapture(track).takePhoto(),
-                    new Promise((_, rej) => setTimeout(() => rej(new Error('takePhoto demorou')), 3500)),
-                ]);
-                dec = await pdvDecodificarFoto(fotoBlob, fisica);
+                const fotoBlob = await pdvComTimeout(new ImageCapture(track).takePhoto(), 3500, 'takePhoto');
+                dec = await pdvComTimeout(pdvDecodificarFoto(fotoBlob, fisica), 6000, 'decodificar foto');
                 diag = dec.diag;
             } catch (e) { console.warn('takePhoto PDV (usando quadro do vídeo):', e); dec = null; }
         }
@@ -730,7 +752,7 @@ document.addEventListener('error', (e) => {
         } else {
             let quadro = null;
             if ('createImageBitmap' in window) {
-                try { quadro = await createImageBitmap(v); } catch (e) { quadro = null; }
+                try { quadro = await pdvComTimeout(createImageBitmap(v), 3000, 'quadro do vídeo'); } catch (e) { quadro = null; }
             }
             const fonte = quadro || v;
             const vw = quadro ? quadro.width : v.videoWidth, vh = quadro ? quadro.height : v.videoHeight;
@@ -747,12 +769,13 @@ document.addEventListener('error', (e) => {
         // O texto unico na mensagem do WhatsApp continua existindo.
         const logoFaixa = logoParaMarca();
         if (!logoFaixa.complete) await Promise.race([new Promise(r => { logoFaixa.onload = r; logoFaixa.onerror = r; }), new Promise(r => setTimeout(r, 1500))]);
-        desenharMarca(ctx, c.width, c.height, { marcaNome: marcaFoto ? marcaFoto.nome : '', lojaNome: pdvLoja ? pdvLoja.nome : '', promotorNome: nome, criadoEm });
+        desenharMarca(c.getContext('2d'), c.width, c.height, { marcaNome: marcaFoto ? marcaFoto.nome : '', lojaNome: pdvLoja ? pdvLoja.nome : '', promotorNome: nome, criadoEm });
         // foto reduzida para 1920 px no lado maior: envia mais rápido e ocupa menos espaço
         const s = Math.min(1, 1920 / Math.max(c.width, c.height));
         const c2 = document.createElement('canvas'); c2.width = Math.round(c.width * s); c2.height = Math.round(c.height * s);
         c2.getContext('2d').drawImage(c, 0, 0, c2.width, c2.height);
-        pdv.blob = await new Promise(r => c2.toBlob(r, 'image/jpeg', 0.92));
+        pdv.blob = await pdvComTimeout(new Promise(r => c2.toBlob(r, 'image/jpeg', 0.92)), 8000, 'gerar imagem');
+        if (!pdv.blob) throw new Error('gerar imagem falhou');
         const ag = new Date();
         const stamp = isoLocal(ag) + ' ' + String(ag.getHours()).padStart(2, '0') + '-' + String(ag.getMinutes()).padStart(2, '0') + '-' + String(ag.getSeconds()).padStart(2, '0');
         pdv.nomeArq = `Promotor Ajudante - foto pdv - ${stamp}.jpg`;
@@ -775,7 +798,7 @@ document.addEventListener('error', (e) => {
         const W0 = c.width, H0 = c.height;
         const ctx = c.getContext('2d');
         const logo = logoParaMarca();
-        if (!logo.complete) await new Promise(r => { logo.onload = r; logo.onerror = r; });
+        if (!logo.complete) await Promise.race([new Promise(r => { logo.onload = r; logo.onerror = r; }), new Promise(r => setTimeout(r, 1500))]);
         const pad = Math.round(W0 * 0.025), fs = Math.round(W0 * 0.045), linha = Math.round(W0 * 0.012);
         const logoH = Math.round(W0 * 0.13);
         const bandH = Math.max(logoH, fs * 1.2) + pad * 2;
@@ -797,7 +820,8 @@ document.addEventListener('error', (e) => {
         const s = Math.min(1, 1600 / Math.max(W0, H0));
         const c2 = document.createElement('canvas'); c2.width = Math.round(W0 * s); c2.height = Math.round(H0 * s);
         c2.getContext('2d').drawImage(c, 0, 0, c2.width, c2.height);
-        pdv.blob = await new Promise(r => c2.toBlob(r, 'image/jpeg', 0.85));
+        pdv.blob = await pdvComTimeout(new Promise(r => c2.toBlob(r, 'image/jpeg', 0.85)), 8000, 'gerar imagem');
+        if (!pdv.blob) throw new Error('gerar imagem falhou');
         const stamp = isoLocal(ag) + ' ' + String(ag.getHours()).padStart(2, '0') + '-' + String(ag.getMinutes()).padStart(2, '0') + '-' + String(ag.getSeconds()).padStart(2, '0');
         pdv.nomeArq = `Promotor Ajudante - foto pdv - ${stamp}.jpg`;
         pdvSalvar();
