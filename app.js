@@ -17,7 +17,7 @@ document.addEventListener('error', (e) => {
         from "https://www.gstatic.com/firebasejs/10.14.1/firebase-messaging.js";
 
     /* ================= utilidades ================= */
-    const VERSAO_APP = 'v93';
+    const VERSAO_APP = 'v94';
     if (screen.orientation && screen.orientation.lock) screen.orientation.lock('portrait').catch(() => {});
     document.addEventListener('gesturestart', (e) => e.preventDefault());   // iOS: sem zoom de pinca no app
     const elVersao = document.getElementById('versao-login'); if (elVersao) elVersao.textContent = VERSAO_APP;
@@ -2612,8 +2612,10 @@ document.addEventListener('error', (e) => {
         if (!forcar && localStorage.getItem(chave) === '1') return;
         const nomes = [location.href, ...performance.getEntriesByType('resource').map(r => r.name)];
         const urls = [...new Set(nomes)].filter(u => { try { const x = new URL(u); return x.origin === location.origin || HOSTS_CACHE.includes(x.hostname); } catch (_) { return false; } });
-        await Promise.all(urls.map(u => fetch(u).catch(() => fetch(u, { mode: 'no-cors' }).catch(() => {}))));
-        localStorage.setItem(chave, '1');
+        const resultados = await Promise.all(urls.map(u => fetch(u).then(r => !!(r && r.ok)).catch(() => false)));
+        // Só marca como aquecido se baixou tudo: antes marcava mesmo com
+        // falha e a biblioteca faltante nunca era guardada de novo.
+        if (resultados.every(Boolean)) localStorage.setItem(chave, '1');
         localStorage.removeItem('sw_aquecido');
     }
     function registrarSW() {
@@ -5788,7 +5790,25 @@ ${(!l.endereco || enderecoEditando === l.id) ? `
         (window.lucide && lucide.createIcons());
     }
 
+    let entrouUid = null;
     function entrar(user) {
+        // A abertura rápida (sessão guardada) e a confirmação do Firebase
+        // chamam entrar() com o mesmo usuário: a segunda só atualiza os dados.
+        if (entrouUid === user.uid) {
+            userInfo = { displayName: user.displayName, email: user.email };
+            const c = user.metadata && user.metadata.creationTime ? new Date(user.metadata.creationTime) : null;
+            if (c) criadaEm = c;
+            if (!appAberto && acessoLiberado()) aplicarAcesso();
+            return;
+        }
+        if (entrouUid) aoSair();   // trocou de conta sem sair: limpa a anterior
+        entrouUid = user.uid;
+        try {
+            localStorage.setItem('sessao_guardada', JSON.stringify({
+                uid: user.uid, email: user.email || '', displayName: user.displayName || '',
+                criadaEm: (user.metadata && user.metadata.creationTime) || null,
+            }));
+        } catch (_) {}
         const bi = document.getElementById('instalar-ban'); if (bi) bi.remove();
         uid = user.uid; pdvFilaRestaurar();
         if (!localStorage.getItem('tutorial_visto_' + uid)) setTimeout(tutorialAbrir, 1200); userInfo = { displayName: user.displayName, email: user.email };
@@ -5865,6 +5885,8 @@ ${(!l.endereco || enderecoEditando === l.id) ? `
         if (acessoLiberado()) aplicarAcesso();   // abre já com o acesso guardado; sem acesso guardado, espera o perfil (sem piscar a tela de pagamento)
     }
     function aoSair() {
+        entrouUid = null;
+        try { localStorage.removeItem('sessao_guardada'); } catch (_) {}
         benPararListeners();
         unsubs.forEach(u => u()); unsubs = [];
         uid = null; userInfo = null; contaAntiga = false; perfilAcesso = {}; appAberto = false; diasSalvos = false; termosGravado = false; diasAviso = [2, 3, 5]; lojas = []; produtos = []; vencidos = []; pendentes.lojas = pendentes.produtos = pendentes.vencidos = false; vencErro = ''; filtroVenc = ''; prontoProd = false;
@@ -5892,8 +5914,11 @@ ${(!l.endereco || enderecoEditando === l.id) ? `
                 initializeAppCheck(app, { provider: new ReCaptchaEnterpriseProvider('6LcP7h8uAAAAAEiq9TNzUbJVIsWf9t4R_lIbhv2h'), isTokenAutoRefreshEnabled: true });
             } catch (e) { console.warn('App Check indisponível:', e); }
         };
-        if (navigator.onLine) iniciarAppCheck();
-        else window.addEventListener('online', iniciarAppCheck, { once: true });
+        // Fora do caminho de abertura: em sinal fraco o reCAPTCHA competia
+        // com a restauração da sessão e segurava a primeira tela.
+        const agendarAppCheck = () => setTimeout(iniciarAppCheck, 8000);
+        if (navigator.onLine) agendarAppCheck();
+        else window.addEventListener('online', agendarAppCheck, { once: true });
         auth = getAuth(app);
         try {
             db = initializeFirestore(app, { localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager() }) });
@@ -5974,7 +5999,25 @@ ${(!l.endereco || enderecoEditando === l.id) ? `
         }
     }
     aplicarTema();
-    onAuthStateChanged(auth, (user) => user ? entrar(user) : aoSair());
+    let authRespondeu = false;
+    onAuthStateChanged(auth, (user) => { authRespondeu = true; user ? entrar(user) : aoSair(); });
+    // Sem internet ou com sinal fraco, a restauração da sessão do Firebase
+    // pode demorar muito (ou nem responder) e a tela fica no "Carregando".
+    // Se já houve login neste aparelho, abre com a sessão guardada e os
+    // dados do cache; quando o Firebase confirmar, entrar() só atualiza,
+    // e se ele disser que saiu, aoSair() fecha normalmente.
+    setTimeout(() => {
+        if (authRespondeu || entrouUid) return;
+        try {
+            const sessao = JSON.parse(localStorage.getItem('sessao_guardada') || 'null');
+            if (sessao && sessao.uid) {
+                entrar({
+                    uid: sessao.uid, email: sessao.email || '', displayName: sessao.displayName || '',
+                    metadata: { creationTime: sessao.criadaEm || null },
+                });
+            }
+        } catch (_) {}
+    }, 2500);
     // O app iniciou: a partir daqui, uma restauração lenta da sessão ou dos dados
     // (típico sem internet) não pode mais acionar a tela de erro do vigia.
     window.__appOk = true;
