@@ -17,7 +17,7 @@ document.addEventListener('error', (e) => {
         from "https://www.gstatic.com/firebasejs/10.14.1/firebase-messaging.js";
 
     /* ================= utilidades ================= */
-    const VERSAO_APP = 'v102';
+    const VERSAO_APP = 'v103';
     if (screen.orientation && screen.orientation.lock) screen.orientation.lock('portrait').catch(() => {});
     document.addEventListener('gesturestart', (e) => e.preventDefault());   // iOS: sem zoom de pinca no app
     const elVersao = document.getElementById('versao-login'); if (elVersao) elVersao.textContent = VERSAO_APP;
@@ -854,6 +854,7 @@ document.addEventListener('error', (e) => {
         c2.getContext('2d').drawImage(c, 0, 0, c2.width, c2.height);
         pdv.blob = await pdvComTimeout(new Promise(r => c2.toBlob(r, 'image/jpeg', 0.92)), 8000, 'gerar imagem');
         if (!pdv.blob) throw new Error('gerar imagem falhou');
+        pdv.blob = await pdvSemExif(pdv.blob);   // v103: sem EXIF desde a captura, nenhum destino gira a foto
         const ag = new Date();
         const stamp = isoLocal(ag) + ' ' + String(ag.getHours()).padStart(2, '0') + '-' + String(ag.getMinutes()).padStart(2, '0') + '-' + String(ag.getSeconds()).padStart(2, '0');
         pdv.nomeArq = `Promotor Ajudante - foto pdv - ${stamp}.jpg`;
@@ -1033,6 +1034,9 @@ document.addEventListener('error', (e) => {
                 if (dataUrl.length < 900000) break;
             }
             if (dataUrl.length >= 980000) throw Object.assign(new Error('foto grande demais mesmo reduzida (' + dataUrl.length + ' caracteres)'), { code: 'invalid-argument' });
+            // v103: dataUrl guardado sem APP1/EXIF — a lista exibe os pixels
+            // e nenhum destino (WhatsApp/galeria) tem orientacao p/ reaplicar
+            try { const sem = await pdvSemExif(await (await fetch(dataUrl)).blob()); dataUrl = await new Promise(r => { const fr = new FileReader(); fr.onload = () => r(fr.result); fr.onerror = () => r(dataUrl); fr.readAsDataURL(sem); }); } catch (_) {}
             const agora = item.criadoEm || Date.now();
             // mesma coleção dos planogramas (já permitida nas regras), marcada como PDV.
             // doc com o id da fila: tentar de novo (offline/fechar o app) nao duplica a foto
@@ -1151,19 +1155,38 @@ document.addEventListener('error', (e) => {
             return new Blob(partes, { type: 'image/jpeg' });
         } catch (_) { return blob; }
     }
-    async function pdvBlobExibido(blob) {
+    // v103: o arquivo compartilhado/salvo nasce do MESMO <img> exibido na
+    // lista (ou de um <img> decodificado do dataUrl guardado), nunca de
+    // createImageBitmap: cada decodificador trata EXIF de um jeito no
+    // aparelho, e era ai que lista e WhatsApp divergiam (24/12: lista
+    // certa, WhatsApp com a faixa no topo invertida, mesmo apos a v102
+    // re-codificar via createImageBitmap). Desenhando o <img> exibido, o
+    // arquivo e pixel a pixel o que o Renan ve na lista; APP1 fora dos
+    // bytes p/ nenhum destino girar de novo.
+    async function pdvBlobExibido(blob, imgExibida) {
         try {
-            const bmp = await createImageBitmap(blob);
-            const c = document.createElement('canvas'); c.width = bmp.width; c.height = bmp.height;
+            let img = imgExibida && imgExibida.naturalWidth ? imgExibida : null;
+            let url = '';
+            if (!img) {
+                url = URL.createObjectURL(blob);
+                img = new Image();
+                img.src = url;
+                await pdvComTimeout(img.decode(), 8000, 'decodificar foto');
+            }
+            const c = document.createElement('canvas'); c.width = img.naturalWidth; c.height = img.naturalHeight;
             const cx = c.getContext('2d'); cx.imageSmoothingEnabled = true; cx.imageSmoothingQuality = 'high';
-            cx.drawImage(bmp, 0, 0);
-            if (bmp.close) bmp.close();
+            cx.drawImage(img, 0, 0);
+            if (url) URL.revokeObjectURL(url);
             const novo = await pdvComTimeout(new Promise(r => c.toBlob(r, 'image/jpeg', 0.92)), 8000, 'gerar imagem');
             if (novo) return pdvSemExif(novo);
         } catch (e) { console.warn('re-codificar foto PDV:', e); }
         return pdvSemExif(blob);
     }
-    async function pdvArquivoDeFoto(f) { const blob = await (await fetch(f.dataUrl)).blob(); return new File([await pdvBlobExibido(blob)], f.nomeArq || 'foto-pdv.jpg', { type: 'image/jpeg' }); }
+    async function pdvArquivoDeFoto(f) {
+        const blob = await (await fetch(f.dataUrl)).blob();
+        const card = document.querySelector('[data-pdv-foto="' + f.id + '"] img');
+        return new File([await pdvBlobExibido(blob, card)], f.nomeArq || 'foto-pdv.jpg', { type: 'image/jpeg' });
+    }
     async function pdvCopiarTexto(texto) {
         try { await navigator.clipboard.writeText(texto); return true; } catch (_) {}
         try {
@@ -1189,16 +1212,24 @@ document.addEventListener('error', (e) => {
         const fs = pdvFotosCache.filter(f => pdvSel.has(f.id)); if (!fs.length) return;
         try { const arqs = await Promise.all(fs.map(pdvArquivoDeFoto));
             if (navigator.canShare && navigator.canShare({ files: arqs })) {
-                // v102: texto NAO vai no share multiplo — o WhatsApp cola a
-                // legenda em CADA foto (print 24/12: texto repetido 7x). O
-                // texto unico (ultima foto, regra do Renan) vai copiado pra
-                // colar uma vez so na conversa/legenda.
+                // Texto NAO vai dentro do share multiplo: o WhatsApp cola a
+                // legenda em CADA foto (print 24/12: texto repetido 7x). E
+                // copiar em silencio nao funcionou (audio 24/12 08:03: "o
+                // texto agora nao tem mais"). v103: card visivel com o texto
+                // unico (ultima foto, regra do Renan) ANTES de enviar; o
+                // toque em "Copiar texto e enviar" copia e abre o share das
+                // fotos — no WhatsApp e so colar uma vez na conversa.
                 const ultima = fs.reduce((a, f) => ((f.criadoEm || 0) > (a.criadoEm || 0) ? f : a), fs[0]);
                 const texto = pdvLegendaFoto(ultima);
-                const copiado = await pdvCopiarTexto(texto);
-                await navigator.share({ files: arqs });
-                pdvSelSair();
-                toast(copiado ? 'Texto único copiado: <b>' + esc(texto) + '</b> — cole uma vez no WhatsApp.' : 'Texto único: <b>' + esc(texto) + '</b>');
+                aviso('Texto único do envio:<br><b>' + esc(texto) + '</b><br><br>Ele vai copiado: envie as fotos e cole o texto uma vez no WhatsApp.', {
+                    titulo: 'ENVIAR FOTOS',
+                    okTexto: 'Copiar texto e enviar',
+                    ok: async () => {
+                        const copiado = await pdvCopiarTexto(texto);
+                        try { await navigator.share({ files: arqs }); pdvSelSair(); toast(copiado ? 'Texto copiado: cole uma vez no WhatsApp.' : 'Não consegui copiar. Texto: <b>' + esc(texto) + '</b>'); }
+                        catch (e) { if (!e || e.name !== 'AbortError') erroDb(e); }
+                    }
+                });
             }
             else aviso('Este aparelho não compartilha várias fotos direto. Use Salvar e compartilhe pela galeria.', { soConfirmar: true });
         } catch (e) { if (!e || e.name !== 'AbortError') erroDb(e); }
