@@ -17,7 +17,7 @@ document.addEventListener('error', (e) => {
         from "https://www.gstatic.com/firebasejs/10.14.1/firebase-messaging.js";
 
     /* ================= utilidades ================= */
-    const VERSAO_APP = 'v103';
+    const VERSAO_APP = 'v104';
     if (screen.orientation && screen.orientation.lock) screen.orientation.lock('portrait').catch(() => {});
     document.addEventListener('gesturestart', (e) => e.preventDefault());   // iOS: sem zoom de pinca no app
     const elVersao = document.getElementById('versao-login'); if (elVersao) elVersao.textContent = VERSAO_APP;
@@ -556,10 +556,16 @@ document.addEventListener('error', (e) => {
             const finalPaisagem = largFinal > altFinal;
             const deitado = f.lado === 'topo-esquerda' || f.lado === 'topo-direita';
             if (deitado && !finalPaisagem) {
-                // Aparelho deitado, foto em pé: gira p/ paisagem. Topo p/
-                // esquerda gira +90 (horário), topo p/ direita gira -90
-                // (confirmado na foto do Renan 23/12 11:33, topo direita).
-                rotExtra = f.lado === 'topo-esquerda' ? 90 : -90;
+                // Aparelho deitado, foto em pé: gira p/ paisagem. v104:
+                // sinal INVERTIDO em relação à v99-v103. Geometria: com o
+                // topo do aparelho p/ esquerda, o "cima" da cena nos pixels
+                // crus aponta p/ DIREITA da imagem (o topo do sensor aponta
+                // p/ esquerda do mundo, o cima do mundo fica 90° horário
+                // dele) — corrigir é girar -90 (anti-horário). A v103 girava
+                // +90 e a foto saía de cabeça p/ baixo (print Renan 24/12
+                // 08:51, Angeloni 11: topo-esquerda g=-69 b=1 giro=90,
+                // garrafas invertidas). Topo p/ direita: +90.
+                rotExtra = f.lado === 'topo-esquerda' ? -90 : 90;
                 motivo = 'fisica-deitado';
             } else if (deitado && finalPaisagem) {
                 // Foto já deitada: 180 só quando o lado físico é o oposto
@@ -728,7 +734,7 @@ document.addEventListener('error', (e) => {
     function pdvDiagTexto(d) {
         if (!d) return '';
         const n = (v) => v === null || v === undefined ? '-' : v;
-        return `diag ${VERSAO_APP} ${n(d.caminho)} lado=${n(d.lado)} fonte=${n(d.fonte)} g=${n(d.gamma)} b=${n(d.beta)} tela=${n(d.tela)} exif=${n(d.exif)} giro=${n(d.rotExtra !== undefined ? d.rotExtra : d.correcao)} idade=${n(d.idadeSensorMs)}ms final=${n(d.final)}`;
+        return `diag ${VERSAO_APP} ${n(d.caminho)} lado=${n(d.lado)} fonte=${n(d.fonte)} g=${n(d.gamma)} b=${n(d.beta)} tela=${n(d.tela)} exif=${n(d.exif)} giro=${n(d.rotExtra !== undefined ? d.rotExtra : d.correcao)} idade=${n(d.idadeSensorMs)}ms final=${n(d.final)} bmp=${n(d.bitmap || d.quadro)} cru=${n(d.cru)} motivo=${n(d.motivo)}`;
     }
     function pdvDiagOverlay() {
         const box = $('#pdv'); if (!box) return;
@@ -755,7 +761,7 @@ document.addEventListener('error', (e) => {
         const quadroPaisagem = vw > vh;
         const lado = fisica ? fisica.lado : null;
         const deitado = lado === 'topo-esquerda' || lado === 'topo-direita';
-        if (deitado && !quadroPaisagem) return lado === 'topo-esquerda' ? 90 : -90;
+        if (deitado && !quadroPaisagem) return lado === 'topo-esquerda' ? -90 : 90;   // v104: mesmo sinal corrigido da decisão do sensor
         if (deitado && quadroPaisagem) {
             // quadro já deitado: 180 se a tela estava no lado oposto ao físico
             if ((anguloTela === 90 && lado === 'topo-direita') || (anguloTela === 270 && lado === 'topo-esquerda')) return 180;
@@ -1212,24 +1218,13 @@ document.addEventListener('error', (e) => {
         const fs = pdvFotosCache.filter(f => pdvSel.has(f.id)); if (!fs.length) return;
         try { const arqs = await Promise.all(fs.map(pdvArquivoDeFoto));
             if (navigator.canShare && navigator.canShare({ files: arqs })) {
-                // Texto NAO vai dentro do share multiplo: o WhatsApp cola a
-                // legenda em CADA foto (print 24/12: texto repetido 7x). E
-                // copiar em silencio nao funcionou (audio 24/12 08:03: "o
-                // texto agora nao tem mais"). v103: card visivel com o texto
-                // unico (ultima foto, regra do Renan) ANTES de enviar; o
-                // toque em "Copiar texto e enviar" copia e abre o share das
-                // fotos — no WhatsApp e so colar uma vez na conversa.
+                // v104 (Renan 24/12 08:52): texto unico AUTOMATICO no share,
+                // como ja estava indo — ele nao quer copiar/colar nem passo
+                // extra; automatico vale mais que o WhatsApp colar a legenda
+                // em cada foto. Tocar Enviar abre o share direto.
                 const ultima = fs.reduce((a, f) => ((f.criadoEm || 0) > (a.criadoEm || 0) ? f : a), fs[0]);
-                const texto = pdvLegendaFoto(ultima);
-                aviso('Texto único do envio:<br><b>' + esc(texto) + '</b><br><br>Ele vai copiado: envie as fotos e cole o texto uma vez no WhatsApp.', {
-                    titulo: 'ENVIAR FOTOS',
-                    okTexto: 'Copiar texto e enviar',
-                    ok: async () => {
-                        const copiado = await pdvCopiarTexto(texto);
-                        try { await navigator.share({ files: arqs }); pdvSelSair(); toast(copiado ? 'Texto copiado: cole uma vez no WhatsApp.' : 'Não consegui copiar. Texto: <b>' + esc(texto) + '</b>'); }
-                        catch (e) { if (!e || e.name !== 'AbortError') erroDb(e); }
-                    }
-                });
+                await navigator.share({ files: arqs, title: 'Foto PDV', text: pdvLegendaFoto(ultima) });
+                pdvSelSair();
             }
             else aviso('Este aparelho não compartilha várias fotos direto. Use Salvar e compartilhe pela galeria.', { soConfirmar: true });
         } catch (e) { if (!e || e.name !== 'AbortError') erroDb(e); }
