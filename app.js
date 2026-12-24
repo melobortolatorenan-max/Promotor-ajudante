@@ -17,7 +17,7 @@ document.addEventListener('error', (e) => {
         from "https://www.gstatic.com/firebasejs/10.14.1/firebase-messaging.js";
 
     /* ================= utilidades ================= */
-    const VERSAO_APP = 'v105';
+    const VERSAO_APP = 'v106';
     if (screen.orientation && screen.orientation.lock) screen.orientation.lock('portrait').catch(() => {});
     document.addEventListener('gesturestart', (e) => e.preventDefault());   // iOS: sem zoom de pinca no app
     const elVersao = document.getElementById('versao-login'); if (elVersao) elVersao.textContent = VERSAO_APP;
@@ -842,6 +842,7 @@ document.addEventListener('error', (e) => {
         $('#pdv-share').classList.remove('invisible');
         if (navigator.vibrate) navigator.vibrate(30);
         if (pdvLoja) registrarVisitaAuto(pdvLoja.lojaId);
+        horasSincronizar();
     }
     // Foto PDV sem login: sem loja, sem nome e sem registro de visita.
     // Carimbo: faixa escura com a logo do app, data e hora.
@@ -1037,6 +1038,7 @@ document.addEventListener('error', (e) => {
             pdvFotosCache = snap.docs.map(d => ({ ...d.data(), id: d.id })).filter(f => f.tipo === 'pdv' && (f.expiraEm || 0) > Date.now()).sort((x, y) => y.criadoEm - x.criadoEm);
             pdvFotosCarregadas = true;
         } catch (e) { console.warn('fotos PDV (usando cache):', e); pdvFotosCache = pdvFotosCache.filter(f => (f.expiraEm || 0) > Date.now()); }
+        if (typeof horasSincronizar === 'function') horasSincronizar();
         return pdvFotosCache;
     }
     // lojas com foto PDV mais recente primeiro (inclui a fila pendente); sem foto, ordem alfabetica
@@ -2323,6 +2325,8 @@ document.addEventListener('error', (e) => {
                 ${vis.map(v => linha(`Visita: ${v.lojaNome}`, `às ${v.hora}${v.foraRota ? ' · fora da rota' : ''}${v.semVisita ? ' · sem visita' + (v.motivo ? ': ' + v.motivo : '') : ''}`)).join('')}
                 ${cads.map(p => linha(`Cadastro: ${p.nome}`, `${nomeLoja(p.lojaId)} · validade ${dataBR(p.data)}`)).join('')}
                 ${degs.map(d => linha(`Degustação: ${d.produto || d.marcaNome || ''}`, `${d.lojaNome || nomeLoja(d.lojaId)} · ${d.horaInicio || ''}–${d.horaFim || ''} · amostras ${d.amostras || 0} · abordagens ${d.abordagens || 0} · vendas ${d.vendas || 0} · conversão ${d.conversao ?? degConversao(d)}% · estoque ${d.estoqueInicial ?? '-'} → ${d.estoqueRestante ?? degRestante(d)}`)).join('')}
+                ${Object.values(horasDia(diaSel).lojas).sort((x, y) => (x.entradaMin ?? 9999) - (y.entradaMin ?? 9999)).map(r => linha(`Tempo: ${r.lojaNome || nomeLoja(r.lojaId)}`, horasLinhaLoja(r))).join('')}
+                ${(() => { const t = horasTotais(); return linha('Horas de trabalho', `Hoje ${horasFmt(t.hoje)} · Semana ${horasFmt(t.semana)} · Mês ${horasFmt(t.mes)}`); })()}
                 ${!rets.length && !cads.length && !vis.length && !degs.length ? '<p class="text-gray-500 text-[11px]">Nada registrado neste dia.</p>' : ''}</div>`;
         }
         $('#resumo-corpo').innerHTML = `<div class="flex items-center justify-between mb-3">
@@ -3254,6 +3258,9 @@ document.addEventListener('error', (e) => {
             `Visitas: ${feitasNaRota} de ${ativas.length} previstas` + (semHoje.size ? ` (${semHoje.size} sem visita)` : '') + (() => { const fr = new Set(visitas.filter(v => v.data === hoje && v.foraRota && !v.semVisita).map(v => v.lojaId)).size; return fr ? ` (${fr} fora da rota)` : ''; })(),
             `Vencimentos de hoje: ${vencem.length} produto(s)`,
         ];
+        Object.values(horasDia(hoje).lojas).sort((x, y) => (x.entradaMin ?? 9999) - (y.entradaMin ?? 9999))
+            .forEach(r => linhas.push(`Tempo: ${r.lojaNome || (lojas.find(l => l.id === r.lojaId) || {}).nome || ''} · ${horasLinhaLoja(r)}`));
+        { const t = horasTotais(); linhas.push(`Horas de trabalho: hoje ${horasFmt(t.hoje)} · semana ${horasFmt(t.semana)} · mês ${horasFmt(t.mes)}`); }
         vencem.slice(0, 15).forEach(p => {
             const l = lojas.find(x => x.id === p.lojaId);
             linhas.push(`- ${p.nome} (${l ? l.nome : '-'}) ${p.qtd ? p.qtd + ' UN' : 'sem qtd'}`);
@@ -4231,6 +4238,159 @@ ${(!l.endereco || enderecoEditando === l.id) ? `
             .map(p => { const l = lojas.find(x => x.id === p.lojaId); return `<div class="py-2 border-b border-gray-800"><div class="text-sm text-white font-bold">${esc(p.nome || '')}</div><div class="text-[11px] text-gray-400">${esc(marcaDoProduto(p) || '')}${l ? ' · ' + esc(l.nome) : ''}</div></div>`; }).join('');
         abrirPopup('Produtos cadastrados', itens || '<div class="text-[12px] text-gray-500">Nenhum produto cadastrado.</div>');
     }
+    /* ================= check-in/check-out + horas de trabalho (v106) =================
+       Sistemática do Renan (24/12/2026), sem foto de entrada/saída:
+       check-in  = primeiro registro do dia na loja (visita automática que já
+                   existe; qualquer atualização na loja já registra a visita);
+       check-out = última Foto PDV daquela loja naquele dia;
+       tempo     = saída - entrada. Loja sem Foto PDV (sem check-out) e foto
+                   única sem registro anterior não inventam duração e ficam
+                   fora das horas, sinalizadas. Duas visitas no mesmo dia: os
+                   dados guardam uma visita por loja/dia, então vale primeiro
+                   registro -> última foto (limitação registrada).
+       O resultado de cada dia é guardado em users/{uid}/horas (dia-AAAA-MM-DD)
+       porque a Foto PDV expira e some: sem guardar, o check-out de dias
+       passados se perderia. Mês fechado (último dia às 22h) grava o total em
+       horas/mes-AAAA-MM e fica no histórico da Minha conta, mês a mês. */
+    let horasDias = {};    // 'AAAA-MM-DD' -> { lojas: { lojaId: {...} }, totalMin }
+    let horasMeses = {};   // 'AAAA-MM' -> { totalMin, fechadoEm }
+    let horasCarregado = false, horasSyncTimer = null;
+    const horasMinDeHora = (h) => { const m = /^(\d{1,2}):(\d{2})$/.exec(String(h || '')); return m ? Number(m[1]) * 60 + Number(m[2]) : null; };
+    const horasHoraDeMin = (min) => min == null ? '' : String(Math.floor(min / 60)).padStart(2, '0') + ':' + String(min % 60).padStart(2, '0');
+    const horasFmt = (min) => { min = Math.max(0, Math.round(min || 0)); return Math.floor(min / 60) + 'h' + String(min % 60).padStart(2, '0'); };
+    const horasFmtTempo = (min) => min == null ? '' : (min >= 60 ? horasFmt(min) : min + 'min');
+    // cálculo puro de um dia a partir de visitas + fotos (testável fora do app)
+    function horasCalcularDia(data, visitasDia, fotosDia) {
+        const porLoja = {};
+        const garante = (lojaId, lojaNome) => porLoja[lojaId] || (porLoja[lojaId] = { lojaId, lojaNome: lojaNome || '', entradaMin: null, saidaMin: null, fotos: 0, minutos: null, situacao: '' });
+        (visitasDia || []).filter(v => v && v.data === data && !v.semVisita && !v.extra && v.lojaId).forEach(v => {
+            const r = garante(v.lojaId, v.lojaNome);
+            const min = horasMinDeHora(v.hora);
+            if (min != null && (r.entradaMin == null || min < r.entradaMin)) r.entradaMin = min;
+            if (!r.lojaNome && v.lojaNome) r.lojaNome = v.lojaNome;
+        });
+        (fotosDia || []).filter(f => f && f.lojaId && f.criadoEm).forEach(f => {
+            const d = new Date(f.criadoEm);
+            if (isoLocal(d) !== data) return;
+            const r = garante(f.lojaId, f.lojaNome);
+            const min = d.getHours() * 60 + d.getMinutes();
+            r.fotos++;
+            if (r.saidaMin == null || min > r.saidaMin) r.saidaMin = min;
+            if (r.entradaMin == null || min < r.entradaMin) r.entradaMin = min;   // foto também é registro na loja
+            if (!r.lojaNome && f.lojaNome) r.lojaNome = f.lojaNome;
+        });
+        let totalMin = 0;
+        Object.values(porLoja).forEach(r => {
+            if (!r.fotos || r.saidaMin == null) { r.situacao = 'sem-foto'; r.minutos = null; }
+            else if (r.saidaMin > r.entradaMin) { r.minutos = r.saidaMin - r.entradaMin; r.situacao = 'ok'; totalMin += r.minutos; }
+            else { r.situacao = 'uma-foto'; r.minutos = null; }
+        });
+        return { data, lojas: porLoja, totalMin };
+    }
+    // junta o calculado agora com o já guardado: entrada mais cedo, saída mais
+    // tarde, mais fotos — foto expirada não apaga o check-out já registrado
+    function horasMesclarDia(guardado, novo) {
+        const lojasM = {};
+        const ids = new Set([...Object.keys((guardado && guardado.lojas) || {}), ...Object.keys((novo && novo.lojas) || {})]);
+        ids.forEach(id => {
+            const a = guardado && guardado.lojas ? guardado.lojas[id] : null;
+            const b = novo && novo.lojas ? novo.lojas[id] : null;
+            if (!a || !b) { lojasM[id] = { ...(a || b) }; return; }
+            const r = { lojaId: id, lojaNome: b.lojaNome || a.lojaNome || '',
+                entradaMin: [a.entradaMin, b.entradaMin].filter(x => x != null).sort((x, y) => x - y)[0] ?? null,
+                saidaMin: [a.saidaMin, b.saidaMin].filter(x => x != null).sort((x, y) => y - x)[0] ?? null,
+                fotos: Math.max(a.fotos || 0, b.fotos || 0), minutos: null, situacao: '' };
+            if (!r.fotos || r.saidaMin == null) r.situacao = 'sem-foto';
+            else if (r.saidaMin > r.entradaMin) { r.minutos = r.saidaMin - r.entradaMin; r.situacao = 'ok'; }
+            else r.situacao = 'uma-foto';
+            lojasM[id] = r;
+        });
+        return { data: (novo && novo.data) || (guardado && guardado.data), lojas: lojasM,
+            totalMin: Object.values(lojasM).reduce((s, r) => s + (r.minutos || 0), 0) };
+    }
+    const horasFotosTodas = () => [...pdvFotosCache, ...pdvFila.filter(i => i && i.lojaId && i.criadoEm)];
+    function horasDia(data) {
+        const calc = horasCalcularDia(data, visitas, horasFotosTodas());
+        return horasMesclarDia(horasDias[data], calc);
+    }
+    function horasTotalEntre(de, ate) {
+        let total = 0;
+        for (let d = de; d <= ate; d = addDiasISO(d, 1)) total += horasDia(d).totalMin || 0;
+        return total;
+    }
+    // fechamento do mês: último dia às 22h (horário do aparelho)
+    function horasFechamentoMes(mes) { const [y, m] = mes.split('-').map(Number); return new Date(y, m, 0, 22, 0, 0); }
+    const horasMesFechado = (mes, agora) => (agora || new Date()) >= horasFechamentoMes(mes);
+    function horasTotais(agora) {
+        agora = agora || new Date();
+        const hoje = isoLocal(agora);
+        const w = agora.getDay(), off = w === 0 ? -6 : 1 - w;
+        const seg = new Date(agora); seg.setDate(agora.getDate() + off);
+        const mes = hoje.slice(0, 7);
+        return {
+            hoje: horasDia(hoje).totalMin || 0,
+            semana: horasTotalEntre(isoLocal(seg), hoje),
+            // relatório mensal zera no último dia às 22h: o mês fechado sai
+            // daqui e fica só no histórico mês a mês da Minha conta
+            mes: horasMesFechado(mes, agora) ? 0 : horasTotalEntre(mes + '-01', hoje),
+        };
+    }
+    function horasLinhaLoja(r) {
+        if (!r) return '';
+        if (r.situacao === 'ok') return `Entrada ${horasHoraDeMin(r.entradaMin)} · Saída ${horasHoraDeMin(r.saidaMin)} · ${horasFmtTempo(r.minutos)} na loja`;
+        if (r.situacao === 'uma-foto') return `Entrada ${horasHoraDeMin(r.entradaMin)} · só 1 Foto PDV, sem tempo`;
+        return `Entrada ${horasHoraDeMin(r.entradaMin)} · sem Foto PDV (sem check-out)`;
+    }
+    function htmlMinhasHoras() {
+        const t = horasTotais();
+        const col = (rot, min) => `<div class="flex-1 text-center"><div class="text-xl font-black text-amber-500">${horasFmt(min)}</div><div class="text-[10px] text-gray-500 font-black uppercase mt-0.5">${rot}</div></div>`;
+        const nomeMes = (mes) => { const [y, m] = mes.split('-').map(Number); const n = new Date(y, m - 1, 1).toLocaleDateString('pt-BR', { month: 'long', year: 'numeric' }); return n.charAt(0).toUpperCase() + n.slice(1); };
+        const historico = Object.keys(horasMeses).sort().reverse()
+            .map(mes => `<div class="flex justify-between py-1.5 border-b border-gray-800 last:border-0 text-[12px]"><span class="text-gray-300">${esc(nomeMes(mes))}</span><b class="text-white">${horasFmt(horasMeses[mes].totalMin)}</b></div>`).join('');
+        return `<div class="card-app p-4 mb-3">
+            <div class="flex items-center justify-between mb-2"><div class="text-white font-black italic uppercase text-sm">Minhas horas</div><div class="text-[9px] text-gray-500 font-black uppercase">check-in por loja</div></div>
+            <div class="flex gap-2">${col('Hoje', t.hoje)}${col('Semana', t.semana)}${col('Mês', t.mes)}</div>
+            ${historico ? `<div class="text-[9px] text-gray-500 font-black uppercase mt-3 mb-1">Meses fechados</div>${historico}` : ''}
+            <p class="text-gray-500 text-[10px] leading-snug mt-2">Entrada é o primeiro registro do dia na loja e saída é a última Foto PDV. Loja sem Foto PDV não entra nas horas.</p>
+        </div>`;
+    }
+    // guarda o dia calculado (sobrevive à expiração da foto) e fecha meses
+    function horasSincronizar() {
+        if (!uid) return;
+        clearTimeout(horasSyncTimer);
+        horasSyncTimer = setTimeout(() => {
+            if (!uid) return;
+            const datas = new Set(Object.keys(horasDias));
+            visitas.forEach(v => { if (v.data) datas.add(v.data); });
+            horasFotosTodas().forEach(f => { if (f.criadoEm) datas.add(isoLocal(new Date(f.criadoEm))); });
+            datas.forEach(data => {
+                const mesclado = horasDia(data);
+                if (!Object.keys(mesclado.lojas).length) return;
+                if (JSON.stringify(horasDias[data] || null) === JSON.stringify(mesclado)) return;
+                horasDias[data] = mesclado;
+                setDoc(doc(db, 'users', uid, 'horas', 'dia-' + data), mesclado)
+                    .catch(e => erroDbDiag(e, 'horas-dia'));
+            });
+            // meses já fechados (último dia às 22h) entram no histórico permanente
+            const meses = new Set(Object.keys(horasDias).map(d => d.slice(0, 7)));
+            meses.forEach(mes => {
+                if (horasMeses[mes] || !horasMesFechado(mes)) return;
+                const ultimo = isoLocal(new Date(Number(mes.slice(0, 4)), Number(mes.slice(5, 7)), 0));
+                const totalMin = horasTotalEntre(mes + '-01', ultimo);
+                horasMeses[mes] = { totalMin, fechadoEm: Date.now() };
+                setDoc(doc(db, 'users', uid, 'horas', 'mes-' + mes), horasMeses[mes])
+                    .catch(e => erroDbDiag(e, 'horas-mes'));
+            });
+            try { localStorage.setItem('horas_local_' + uid, JSON.stringify({ dias: horasDias, meses: horasMeses })); } catch (_) {}
+        }, 800);
+    }
+    function horasCarregarLocal() {
+        try {
+            const salvo = JSON.parse(localStorage.getItem('horas_local_' + uid) || 'null');
+            if (salvo) { horasDias = salvo.dias || {}; horasMeses = salvo.meses || {}; }
+        } catch (_) {}
+    }
+
     function popupRota() {
         const hoje = isoLocal(new Date());
         const previstas = previstasDoDia(hoje);
@@ -4239,10 +4399,13 @@ ${(!l.endereco || enderecoEditando === l.id) ? `
         const atendidas = previstas.filter(feita);
         const faltam = previstas.filter(l => !feita(l) && !semHoje(l));
         const sem = previstas.filter(semHoje);
+        const diaHoras = horasDia(hoje);
         const lista = (arr) => arr.map(l => `<div class="text-sm text-gray-200 py-1">${esc(l.nome)}</div>`).join('');
+        const listaAtendidas = (arr) => arr.map(l => { const r = diaHoras.lojas[l.id]; return `<div class="py-1"><div class="text-sm text-gray-200">${esc(l.nome)}</div>${r ? `<div class="text-[11px] ${r.situacao === 'sem-foto' ? 'text-red-400' : 'text-gray-400'}">${esc(horasLinhaLoja(r))}</div>` : ''}</div>`; }).join('');
         abrirPopup('Rota do dia', `
             <div class="text-[11px] font-black text-green-400 uppercase mb-1">Atendidas (${atendidas.length})</div>
-            ${lista(atendidas) || '<div class="text-[12px] text-gray-500">Nenhuma ainda.</div>'}
+            ${listaAtendidas(atendidas) || '<div class="text-[12px] text-gray-500">Nenhuma ainda.</div>'}
+            ${atendidas.length ? `<div class="text-[11px] font-black text-amber-500 uppercase mt-2">Horas de hoje: ${horasFmt(diaHoras.totalMin)}</div>` : ''}
             <div class="text-[11px] font-black text-red-400 uppercase mt-4 mb-1">Faltam (${faltam.length})</div>
             ${lista(faltam) || '<div class="text-[12px] text-gray-500">Nenhuma loja pendente.</div>'}
             ${sem.length ? `<div class="text-[11px] font-black text-gray-400 uppercase mt-4 mb-1">Sem visita hoje (${sem.length})</div>${lista(sem)}` : ''}`);
@@ -4254,6 +4417,7 @@ ${(!l.endereco || enderecoEditando === l.id) ? `
         let de;
         if (periodo === 'dia') de = ate;
         else if (periodo === 'semana') { const w = hoje.getDay(), off = w === 0 ? -6 : 1 - w; const d = new Date(hoje); d.setDate(hoje.getDate() + off); de = isoLocal(d); }
+        else if (horasMesFechado(ate.slice(0, 7), hoje)) { const prox = new Date(hoje.getFullYear(), hoje.getMonth() + 1, 1); de = isoLocal(prox); return { de, ate: de }; }
         else de = ate.slice(0, 7) + '-01';
         return { de, ate };
     }
@@ -4278,7 +4442,13 @@ ${(!l.endereco || enderecoEditando === l.id) ? `
         }).map(p => { const criado = p.criadoEm.toDate(); return { data: dataBR(isoLocal(criado)), loja: nomeLoja(p.lojaId), marca: marcaDoProduto(p) || '', produto: p.nome || '', validade: dataBR(p.data || ''), qtd: p.semQtd ? '' : (p.qtd ?? '') }; });
         const retiradasR = vencidos.filter(v => dentro(v.dataRetirada) && marcaOk(v.marcaNome || ''))
             .map(v => ({ data: dataBR(v.dataRetirada), loja: nomeLoja(v.lojaId), marca: v.marcaNome || '', produto: v.nome || '', validade: dataBR(v.dataVenc || ''), qtd: v.qtd ?? '', motivo: v.motivo || '' }));
-        return { de, ate, visitas: visitasR, produtos: produtosR, retiradas: retiradasR };
+        const tempoR = [];
+        for (let d = de; d <= ate; d = addDiasISO(d, 1)) {
+            Object.values(horasDia(d).lojas).filter(r => lojaDaMarca(r.lojaId))
+                .sort((x, y) => (x.entradaMin ?? 9999) - (y.entradaMin ?? 9999))
+                .forEach(r => tempoR.push({ data: dataBR(d), loja: r.lojaNome || nomeLoja(r.lojaId), entrada: horasHoraDeMin(r.entradaMin), saida: r.situacao === 'sem-foto' ? 'sem check-out' : horasHoraDeMin(r.saidaMin), tempo: r.minutos != null ? horasFmtTempo(r.minutos) : '—' }));
+        }
+        return { de, ate, visitas: visitasR, produtos: produtosR, retiradas: retiradasR, tempo: tempoR, horas: horasTotais() };
     }
     function relTitulo() {
         const nome = { dia: 'Relatório do dia', semana: 'Relatório da semana', mes: 'Relatório do mês' }[relEscolha.periodo];
@@ -4312,6 +4482,9 @@ ${(!l.endereco || enderecoEditando === l.id) ? `
         d.produtos.forEach(r => linhas.push([r.data, r.loja, r.marca, r.produto, r.validade, r.qtd]));
         linhas.push([], ['PRODUTOS RETIRADOS'], ['Data da retirada', 'Loja', 'Marca', 'Produto', 'Validade', 'Quantidade', 'Motivo']);
         d.retiradas.forEach(r => linhas.push([r.data, r.loja, r.marca, r.produto, r.validade, r.qtd, r.motivo]));
+        linhas.push([], ['TEMPO POR LOJA (CHECK-IN/CHECK-OUT)'], ['Data', 'Loja', 'Entrada', 'Saída', 'Tempo na loja']);
+        (d.tempo || []).forEach(r => linhas.push([r.data, r.loja, r.entrada, r.saida, r.tempo]));
+        linhas.push([], ['Horas de hoje', horasFmt(d.horas.hoje)], ['Horas da semana', horasFmt(d.horas.semana)], ['Horas do mês', horasFmt(d.horas.mes)]);
         linhas.push([], ['Total de visitas', d.visitas.length], ['Total de retiradas (unidades)', d.retiradas.reduce((s, r) => s + (Number(r.qtd) || 0), 0)]);
         const csv = '\ufeff' + linhas.map(l => l.map(cel).join(';')).join('\r\n');
         const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
@@ -4331,6 +4504,8 @@ ${(!l.endereco || enderecoEditando === l.id) ? `
             <h2>Visitas (${d.visitas.length})</h2>${tab(['Data', 'Hora', 'Loja', 'Situação'], d.visitas.map(r => [r.data, r.hora, r.loja, r.situacao]), 'Nenhuma visita no período.')}
             <h2>Produtos cadastrados (${d.produtos.length})</h2>${tab(['Data', 'Loja', 'Marca', 'Produto', 'Validade', 'Qtd'], d.produtos.map(r => [r.data, r.loja, r.marca, r.produto, r.validade, r.qtd]), 'Nenhum produto cadastrado no período.')}
             <h2>Produtos retirados (${d.retiradas.length})</h2>${tab(['Data', 'Loja', 'Marca', 'Produto', 'Validade', 'Qtd', 'Motivo'], d.retiradas.map(r => [r.data, r.loja, r.marca, r.produto, r.validade, r.qtd, r.motivo]), 'Nenhuma retirada no período.')}
+            <h2>Tempo por loja · check-in/check-out (${(d.tempo || []).length})</h2>${tab(['Data', 'Loja', 'Entrada', 'Saída', 'Tempo na loja'], (d.tempo || []).map(r => [r.data, r.loja, r.entrada, r.saida, r.tempo]), 'Nenhum tempo registrado no período.')}
+            <p style="margin-top:10px"><b>Horas de hoje: ${horasFmt(d.horas.hoje)} · Horas da semana: ${horasFmt(d.horas.semana)} · Horas do mês: ${horasFmt(d.horas.mes)}</b></p>
             <p style="margin-top:14px"><b>Total de retiradas: ${totalQtd} unidades</b></p></body></html>`;
         const janela = window.open('', '_blank');
         if (!janela) return aviso('Permita abrir janelas para gerar o PDF.', { soConfirmar: true });
@@ -4479,6 +4654,7 @@ ${(!l.endereco || enderecoEditando === l.id) ? `
             </div>
             ${htmlPlano()}
             ${(() => { const ag = convitesTodos().find(c => c.status === 'aceito'); return ag ? htmlAcaoCard('Agencia', 'Agência vinculada', esc(ag.agenciaNome || 'Agência') + ' · promotores', 'agenciaPopup') : ''; })()}
+            ${htmlMinhasHoras()}
             <div class="text-[9px] text-gray-500 font-black uppercase mt-4 mb-2">Resumo da conta</div>
             ${htmlAcaoCard('Marcas', 'Marcas cadastradas', marcasNomes().size + ' ' + plural(marcasNomes().size, 'marca', 'marcas'), 'popupMarcas')}
             ${htmlAcaoCard('Lojas', 'Lojas cadastradas', lojas.length + ' ' + plural(lojas.length, 'loja', 'lojas'), 'popupLojas')}
@@ -6434,9 +6610,21 @@ ${(!l.endereco || enderecoEditando === l.id) ? `
         vencErro = '';
         unsubs.push(onSnapshot(query(collection(db, 'users', uid, 'visitas'), where('data', '>=', isoLocal(new Date(Date.now() - 90 * 86400000)))), (snap) => {
             visitas = snap.docs.map(d => ({ ...d.data(), id: d.id }));
+            horasSincronizar();
             verificarRotaConcluida();
             if (view.tab === 'l' || view.tab === 'c' || view.tab === 'h') desenhar(false);
         }));
+        horasCarregarLocal();
+        unsubs.push(onSnapshot(collection(db, 'users', uid, 'horas'), (snap) => {
+            snap.docs.forEach(d => {
+                if (d.id.startsWith('dia-')) horasDias[d.id.slice(4)] = d.data();
+                else if (d.id.startsWith('mes-')) horasMeses[d.id.slice(4)] = d.data();
+            });
+            horasCarregado = true;
+            horasSincronizar();
+            if (view.tab === 'c') desenhar(false);
+        }, (e) => console.warn('horas:', e)));
+        pdvCarregarFotos().then(() => { horasSincronizar(); if (view.tab === 'c') desenhar(false); }).catch(() => {});
         unsubs.push(onSnapshot(query(collection(db, 'users', uid, 'degustacoes'), where('data', '>=', isoLocal(new Date(Date.now() - 90 * 86400000)))), (snap) => {
             degustacoes = snap.docs.map(d => ({ ...d.data(), id: d.id }));
         }, (e) => console.warn('degustacoes:', e)));
@@ -6477,7 +6665,7 @@ ${(!l.endereco || enderecoEditando === l.id) ? `
         try { localStorage.removeItem('sessao_guardada'); } catch (_) {}
         benPararListeners();
         unsubs.forEach(u => u()); unsubs = [];
-        uid = null; userInfo = null; contaAntiga = false; perfilAcesso = {}; appAberto = false; diasSalvos = false; termosGravado = false; diasAviso = [2, 3, 5]; lojas = []; produtos = []; vencidos = []; degustacoes = []; pendentes.lojas = pendentes.produtos = pendentes.vencidos = false; vencErro = ''; filtroVenc = ''; prontoProd = false;
+        uid = null; userInfo = null; contaAntiga = false; perfilAcesso = {}; appAberto = false; diasSalvos = false; termosGravado = false; diasAviso = [2, 3, 5]; lojas = []; produtos = []; vencidos = []; degustacoes = []; horasDias = {}; horasMeses = {}; horasCarregado = false; pendentes.lojas = pendentes.produtos = pendentes.vencidos = false; vencErro = ''; filtroVenc = ''; prontoProd = false;
         $('#a-senha').value = '';
         mostrar('auth');
     }
