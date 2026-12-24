@@ -17,7 +17,7 @@ document.addEventListener('error', (e) => {
         from "https://www.gstatic.com/firebasejs/10.14.1/firebase-messaging.js";
 
     /* ================= utilidades ================= */
-    const VERSAO_APP = 'v104';
+    const VERSAO_APP = 'v105';
     if (screen.orientation && screen.orientation.lock) screen.orientation.lock('portrait').catch(() => {});
     document.addEventListener('gesturestart', (e) => e.preventDefault());   // iOS: sem zoom de pinca no app
     const elVersao = document.getElementById('versao-login'); if (elVersao) elVersao.textContent = VERSAO_APP;
@@ -665,7 +665,6 @@ document.addEventListener('error', (e) => {
         if (screen.orientation && screen.orientation.lock) screen.orientation.lock('portrait').catch(() => {});
         if (pdv.stream) { pdv.stream.getTracks().forEach(t => t.stop()); pdv.stream = null; }
         pdv.lenteUltra = false;
-        const diagEl = document.getElementById('pdv-diag'); if (diagEl) diagEl.remove();
         pdv.blob = null;
         const v = $('#pdv-video'); if (v) v.srcObject = null;
         const box = $('#pdv'); box.classList.add('hidden'); box.classList.remove('flex');
@@ -688,14 +687,13 @@ document.addEventListener('error', (e) => {
     // gamma -90 = topo do aparelho para a esquerda, +90 = para a direita.
     let pdvInclinacao = null;
     function pdvOuvirInclinacao() {
-        if (pdvOuvirInclinacao.on) { pdvDiagOverlay(); return; }
+        if (pdvOuvirInclinacao.on) return;
         pdvOuvirInclinacao.on = true;
         window.addEventListener('deviceorientation', (e) => {
             if (typeof e.gamma === 'number' && typeof e.beta === 'number') {
                 pdvInclinacao = { gamma: e.gamma, beta: e.beta, em: Date.now() };
             }
         });
-        pdvDiagOverlay();
     }
     // v99: lado físico pelo VETOR GRAVIDADE, não por limiar gamma/beta.
     // A v96-v98 exigiam |gamma|>45 E |beta|<45 p/ "deitado" e liam o
@@ -727,33 +725,6 @@ document.addEventListener('error', (e) => {
         if (anguloTela === 270) return { ...base, lado: 'topo-direita', fonte: 'tela' };
         if (anguloTela === 180) return { ...base, lado: 'cabeca-baixo', fonte: 'tela' };
         return { ...base, lado: null, fonte: inc ? 'sensor-velho' : 'sem-sensor' };
-    }
-    // Diagnóstico VISÍVEL temporário (v99): canto da câmera com os
-    // valores reais do aparelho, p/ o Renan mandar print. Remover
-    // depois que ele confirmar os dois lados deitados + em pé.
-    function pdvDiagTexto(d) {
-        if (!d) return '';
-        const n = (v) => v === null || v === undefined ? '-' : v;
-        return `diag ${VERSAO_APP} ${n(d.caminho)} lado=${n(d.lado)} fonte=${n(d.fonte)} g=${n(d.gamma)} b=${n(d.beta)} tela=${n(d.tela)} exif=${n(d.exif)} giro=${n(d.rotExtra !== undefined ? d.rotExtra : d.correcao)} idade=${n(d.idadeSensorMs)}ms final=${n(d.final)} bmp=${n(d.bitmap || d.quadro)} cru=${n(d.cru)} motivo=${n(d.motivo)}`;
-    }
-    function pdvDiagOverlay() {
-        const box = $('#pdv'); if (!box) return;
-        let el = document.getElementById('pdv-diag');
-        if (!el) {
-            el = document.createElement('div');
-            el.id = 'pdv-diag';
-            el.style.cssText = 'position:absolute;top:6px;left:6px;z-index:60;background:rgba(0,0,0,.65);color:#fbbf24;font:10px monospace;padding:3px 6px;border-radius:6px;pointer-events:none;max-width:92vw';
-            box.appendChild(el);
-        }
-        const pintar = () => {
-            if (!el.isConnected) return;
-            const anguloTela = (screen.orientation && typeof screen.orientation.angle === 'number') ? screen.orientation.angle : -1;
-            const f = pdvLadoFisico(pdvInclinacao, anguloTela);
-            const v = $('#pdv-video');
-            el.textContent = `diag ${VERSAO_APP} lado=${f.lado || '-'} fonte=${f.fonte} g=${f.gamma === null ? '-' : Math.round(f.gamma)} b=${f.beta === null ? '-' : Math.round(f.beta)} tela=${anguloTela} idade=${f.idadeMs === null ? '-' : f.idadeMs}ms video=${v && v.videoWidth ? v.videoWidth + 'x' + v.videoHeight : '-'}`;
-            setTimeout(pintar, 500);
-        };
-        pintar();
     }
     // Quadro do vídeo (fallback sem ImageCapture): gira só se o formato
     // do quadro não combina com o lado físico (pdvLadoFisico).
@@ -1115,7 +1086,6 @@ document.addEventListener('error', (e) => {
             return `<div class="text-[9px] text-gray-500 font-black uppercase mt-4 mb-2">${g}</div><div class="grid grid-cols-2 gap-3">` + fs.map(f => { const sel = pdvSel.has(f.id); return `<div data-pdv-foto="${esc(f.id)}" class="relative card-app p-1 select-none ${sel ? 'outline outline-2 outline-green-500' : ''}" style="-webkit-touch-callout:none"><img src="${f.dataUrl}" class="w-full rounded-lg pointer-events-none" alt="Foto PDV" draggable="false">
             ${pdvSelModo ? `<span class="absolute top-2 left-2 w-7 h-7 rounded-full ${sel ? 'bg-green-600 text-white' : 'bg-black/80 text-gray-400'} font-black flex items-center justify-center text-sm">${sel ? '✓' : ''}</span>` : ''}
             <div class="text-[10px] px-1 py-1"><span class="text-red-400 font-bold">${pdvRestante(f.expiraEm)}</span></div>
-            ${f.diag ? `<div class="text-[9px] px-1 pb-1 text-amber-400/90" style="font-family:monospace;word-break:break-all">${esc(pdvDiagTexto(f.diag))}</div>` : ''}
             <div class="flex gap-1"><button data-act="pdvFotoCompartilhar" data-id="${esc(f.id)}" class="flex-1 py-2 rounded-lg bg-green-600 text-white text-[10px] font-black uppercase">WhatsApp</button>
             <button data-act="pdvFotoSalvar" data-id="${esc(f.id)}" class="flex-1 py-2 rounded-lg bg-amber-500 text-black text-[10px] font-black uppercase">⬇ Salvar</button></div>
             <button data-act="pdvFotoExcluir" data-id="${esc(f.id)}" class="absolute top-2 right-2 w-7 h-7 rounded-full bg-black/80 text-red-500 font-black" aria-label="Excluir foto">✕</button></div>`; }).join('') + '</div>';
