@@ -17,7 +17,7 @@ document.addEventListener('error', (e) => {
         from "https://www.gstatic.com/firebasejs/10.14.1/firebase-messaging.js";
 
     /* ================= utilidades ================= */
-    const VERSAO_APP = 'v101';
+    const VERSAO_APP = 'v102';
     if (screen.orientation && screen.orientation.lock) screen.orientation.lock('portrait').catch(() => {});
     document.addEventListener('gesturestart', (e) => e.preventDefault());   // iOS: sem zoom de pinca no app
     const elVersao = document.getElementById('versao-login'); if (elVersao) elVersao.textContent = VERSAO_APP;
@@ -1125,7 +1125,52 @@ document.addEventListener('error', (e) => {
         const box = $('#pdv-fotos-loja'); if (!box) return;
         await pdvCarregarFotos(); pdvFotosLojaRender();   // offline: cache + fila, sem erro na tela
     }
-    async function pdvArquivoDeFoto(f) { const blob = await (await fetch(f.dataUrl)).blob(); return new File([blob], f.nomeArq || 'foto-pdv.jpg', { type: 'image/jpeg' }); }
+    // v102: foto compartilhada/salva IDENTICA a exibida na lista. O arquivo
+    // e re-codificado pelo canvas a partir dos pixels exibidos (o navegador
+    // ja aplicou qualquer EXIF ao decodificar) e qualquer segmento APP1
+    // (EXIF/XMP) e removido dos bytes: sem metadado de orientacao, o
+    // WhatsApp nao tem o que reaplicar (print 24/12: lista certa, WhatsApp
+    // de cabeca pra baixo com a faixa no topo).
+    async function pdvSemExif(blob) {
+        try {
+            const buf = new Uint8Array(await blob.arrayBuffer());
+            if (buf.length < 4 || buf[0] !== 0xFF || buf[1] !== 0xD8) return blob;
+            const partes = [buf.slice(0, 2)]; let off = 2, mudou = false;
+            while (off + 4 <= buf.length) {
+                if (buf[off] !== 0xFF) break;
+                const marcador = buf[off + 1];
+                if (marcador === 0xDA) break;   // SOS: resto e imagem
+                const tam = (buf[off + 2] << 8) + buf[off + 3];
+                if (tam < 2 || off + 2 + tam > buf.length) break;
+                if (marcador === 0xE1) mudou = true;   // APP1: EXIF/XMP fora
+                else partes.push(buf.slice(off, off + 2 + tam));
+                off += 2 + tam;
+            }
+            if (!mudou) return blob;
+            partes.push(buf.slice(off));
+            return new Blob(partes, { type: 'image/jpeg' });
+        } catch (_) { return blob; }
+    }
+    async function pdvBlobExibido(blob) {
+        try {
+            const bmp = await createImageBitmap(blob);
+            const c = document.createElement('canvas'); c.width = bmp.width; c.height = bmp.height;
+            const cx = c.getContext('2d'); cx.imageSmoothingEnabled = true; cx.imageSmoothingQuality = 'high';
+            cx.drawImage(bmp, 0, 0);
+            if (bmp.close) bmp.close();
+            const novo = await pdvComTimeout(new Promise(r => c.toBlob(r, 'image/jpeg', 0.92)), 8000, 'gerar imagem');
+            if (novo) return pdvSemExif(novo);
+        } catch (e) { console.warn('re-codificar foto PDV:', e); }
+        return pdvSemExif(blob);
+    }
+    async function pdvArquivoDeFoto(f) { const blob = await (await fetch(f.dataUrl)).blob(); return new File([await pdvBlobExibido(blob)], f.nomeArq || 'foto-pdv.jpg', { type: 'image/jpeg' }); }
+    async function pdvCopiarTexto(texto) {
+        try { await navigator.clipboard.writeText(texto); return true; } catch (_) {}
+        try {
+            const ta = document.createElement('textarea'); ta.value = texto; ta.style.position = 'fixed'; ta.style.opacity = '0';
+            document.body.appendChild(ta); ta.select(); const ok = document.execCommand('copy'); ta.remove(); return ok;
+        } catch (_) { return false; }
+    }
     async function pdvFotoCompartilhar(id) {
         try { const f = pdvFotosCache.find(x => x.id === id) || (await getDoc(doc(db, 'users', uid, 'planogramas', id))).data(); if (!f) return;
             const arq = await pdvArquivoDeFoto(f);
@@ -1133,12 +1178,28 @@ document.addEventListener('error', (e) => {
             else aviso('Este aparelho não compartilha arquivo direto. Use Salvar e compartilhe pela galeria.', { soConfirmar: true });
         } catch (e) { if (!e || e.name !== 'AbortError') erroDb(e); }
     }
-    function pdvBaixarFoto(f) { const a = document.createElement('a'); a.href = f.dataUrl; a.download = f.nomeArq || 'foto-pdv.jpg'; document.body.appendChild(a); try { a.click(); } catch (e) {} setTimeout(() => a.remove(), 1000); }
+    async function pdvBaixarFoto(f) {
+        const blob = await pdvBlobExibido(await (await fetch(f.dataUrl)).blob());
+        const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = f.nomeArq || 'foto-pdv.jpg';
+        document.body.appendChild(a); try { a.click(); } catch (e) {}
+        setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 4000);
+    }
     function pdvFotoSalvar(id) { const f = pdvFotosCache.find(x => x.id === id); if (!f) return; pdvBaixarFoto(f); toast('Foto salva na galeria.'); }
     async function pdvSelEnviar() {
         const fs = pdvFotosCache.filter(f => pdvSel.has(f.id)); if (!fs.length) return;
         try { const arqs = await Promise.all(fs.map(pdvArquivoDeFoto));
-            if (navigator.canShare && navigator.canShare({ files: arqs })) { const ultima = fs.reduce((a, f) => ((f.criadoEm || 0) > (a.criadoEm || 0) ? f : a), fs[0]); await navigator.share({ files: arqs, title: 'Fotos PDV', text: pdvLegendaFoto(ultima) }); pdvSelSair(); }
+            if (navigator.canShare && navigator.canShare({ files: arqs })) {
+                // v102: texto NAO vai no share multiplo — o WhatsApp cola a
+                // legenda em CADA foto (print 24/12: texto repetido 7x). O
+                // texto unico (ultima foto, regra do Renan) vai copiado pra
+                // colar uma vez so na conversa/legenda.
+                const ultima = fs.reduce((a, f) => ((f.criadoEm || 0) > (a.criadoEm || 0) ? f : a), fs[0]);
+                const texto = pdvLegendaFoto(ultima);
+                const copiado = await pdvCopiarTexto(texto);
+                await navigator.share({ files: arqs });
+                pdvSelSair();
+                toast(copiado ? 'Texto único copiado: <b>' + esc(texto) + '</b> — cole uma vez no WhatsApp.' : 'Texto único: <b>' + esc(texto) + '</b>');
+            }
             else aviso('Este aparelho não compartilha várias fotos direto. Use Salvar e compartilhe pela galeria.', { soConfirmar: true });
         } catch (e) { if (!e || e.name !== 'AbortError') erroDb(e); }
     }
@@ -1149,7 +1210,7 @@ document.addEventListener('error', (e) => {
     }
     async function pdvCompartilhar() {
         if (!pdv.blob) return;
-        const arq = new File([pdv.blob], pdv.nomeArq, { type: 'image/jpeg' });
+        const arq = new File([await pdvBlobExibido(pdv.blob)], pdv.nomeArq, { type: 'image/jpeg' });
         if (navigator.canShare && navigator.canShare({ files: [arq] })) {
             try { await navigator.share({ files: [arq], title: 'Foto PDV', text: pdv.legenda || '' }); } catch (e) { /* cancelado */ }
         }
