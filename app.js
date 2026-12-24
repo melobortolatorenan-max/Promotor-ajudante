@@ -17,7 +17,7 @@ document.addEventListener('error', (e) => {
         from "https://www.gstatic.com/firebasejs/10.14.1/firebase-messaging.js";
 
     /* ================= utilidades ================= */
-    const VERSAO_APP = 'v100';
+    const VERSAO_APP = 'v101';
     if (screen.orientation && screen.orientation.lock) screen.orientation.lock('portrait').catch(() => {});
     document.addEventListener('gesturestart', (e) => e.preventDefault());   // iOS: sem zoom de pinca no app
     const elVersao = document.getElementById('versao-login'); if (elVersao) elVersao.textContent = VERSAO_APP;
@@ -82,7 +82,7 @@ document.addEventListener('error', (e) => {
         addDoc(collection(db, 'users', uid, 'visitas'), { lojaId, lojaNome: l.nome, data: hoje, hora, ...(foraRota ? { foraRota: true } : {}), criadoEm: serverTimestamp() })
             .then((ref) => { tarjaDesfazer(`Visita registrada em <b>${esc(l.nome)}</b> às ${hora}${foraRota ? ' (fora da rota)' : ''}.`, () =>
                 deleteDoc(doc(db, 'users', uid, 'visitas', ref.id)).then(() => { visitasMarcadasSessao.delete(chave); toast('Visita desfeita.'); }).catch(erroDb), 10000); })
-            .catch(e => { visitasMarcadasSessao.delete(chave); erroDb(e); });
+            .catch(e => { visitasMarcadasSessao.delete(chave); erroDbDiag(e, 'visita-auto'); toast('A visita em <b>' + esc(l.nome) + '</b> não foi registrada (' + esc((e && e.code) || 'erro') + ').'); });
     }
 
     /* ---- loja da foto PDV: vale 30 min a partir da primeira informação ---- */
@@ -927,7 +927,7 @@ document.addEventListener('error', (e) => {
         const mostrar = pdvCameraAberta() && (pdvFila.length || pdvAvisoVisita);
         if (!mostrar) { el.className = 'hidden'; el.innerHTML = ''; return; }
         const linhaFila = pdvFila.length
-            ? `<button data-act="pdvFilaTentarDeNovo" class="block w-full text-center text-[11px] font-black uppercase ${falhas ? 'text-red-400' : 'text-amber-500'}">${falhas ? `⚠ ${falhas} foto(s) não enviada(s) — toque para tentar de novo` : !navigator.onLine ? `⏳ ${pend} foto(s) aguardando internet — ficam guardadas no app` : `⏳ Enviando ${pend} foto(s)… pode continuar fotografando`}</button>`
+            ? `<button data-act="pdvFilaTentarDeNovo" class="block w-full text-center text-[11px] font-black uppercase ${falhas ? 'text-red-400' : 'text-amber-500'}">${falhas ? `⚠ ${falhas} foto(s) não enviada(s)${(pdvFila.find(i => i.erro && i.ultimoErro) || {}).ultimoErro ? ' (' + esc(pdvFila.find(i => i.erro && i.ultimoErro).ultimoErro) + ')' : ''} — toque para tentar de novo` : !navigator.onLine ? `⏳ ${pend} foto(s) aguardando internet — ficam guardadas no app` : `⏳ Enviando ${pend} foto(s)… pode continuar fotografando`}</button>`
             : '';
         const linhaVisita = pdvAvisoVisita
             ? `<div class="flex items-center justify-center gap-2 text-center text-[12px] text-white ${linhaFila ? 'mt-1' : ''}"><span>${pdvAvisoVisita.texto}</span><button id="pdv-aviso-desfazer" class="text-amber-500 font-black uppercase text-[11px] whitespace-nowrap">Desfazer</button></div>`
@@ -1018,9 +1018,13 @@ document.addEventListener('error', (e) => {
     async function pdvSalvarNuvem(item) {
         try {
             const bmp = await createImageBitmap(item.blob);
-            // qualidade alta, reduzindo só o necessário para caber no documento da nuvem
+            // qualidade alta, reduzindo só o necessário para caber no documento
+            // da nuvem (limite ~1 MB por documento). v101: a escada desce até
+            // caber de verdade — antes parava em 1280/0.85 e, se a foto de
+            // gôndola (3072x4096) ainda passasse do limite, o Firestore
+            // recusava com invalid-argument e a foto travava na fila.
             let dataUrl = '';
-            for (const [lado, q] of [[1920,0.9],[1920,0.85],[1600,0.88],[1600,0.82],[1280,0.85]]) {
+            for (const [lado, q] of [[1920,0.9],[1920,0.85],[1600,0.88],[1600,0.82],[1280,0.85],[1280,0.78],[1024,0.82],[1024,0.74],[800,0.78],[640,0.72]]) {
                 const esc = Math.min(1, lado / Math.max(bmp.width, bmp.height));
                 const c = document.createElement('canvas'); c.width = Math.round(bmp.width * esc); c.height = Math.round(bmp.height * esc);
                 const cx = c.getContext('2d'); cx.imageSmoothingEnabled = true; cx.imageSmoothingQuality = 'high';
@@ -1028,12 +1032,13 @@ document.addEventListener('error', (e) => {
                 dataUrl = c.toDataURL('image/jpeg', q);
                 if (dataUrl.length < 900000) break;
             }
+            if (dataUrl.length >= 980000) throw Object.assign(new Error('foto grande demais mesmo reduzida (' + dataUrl.length + ' caracteres)'), { code: 'invalid-argument' });
             const agora = item.criadoEm || Date.now();
             // mesma coleção dos planogramas (já permitida nas regras), marcada como PDV.
             // doc com o id da fila: tentar de novo (offline/fechar o app) nao duplica a foto
             await setDoc(doc(db, 'users', item.uid || uid, 'planogramas', item.id), { tipo: 'pdv', lojaId: item.lojaId, lojaNome: item.lojaNome, marcaId: item.marcaId || '', marcaNome: item.marcaNome || '', promotorNome: item.promotorNome || '', legenda: item.legenda || pdvLegendaFoto(item), nomeArq: item.nomeArq, diag: item.diag || null, dataUrl, criadoEm: agora, expiraEm: agora + item.prazoHoras * 3600000 });
             return true;
-        } catch (e) { console.error('upload foto PDV:', e); return false; }
+        } catch (e) { console.error('upload foto PDV:', e); item.ultimoErro = (e && e.code) || String((e && e.message) || e); erroDbDiag(e, 'foto-pdv'); return false; }
     }
     async function pdvLimparExpiradas() {
         if (!uid) return;
@@ -1180,8 +1185,14 @@ document.addEventListener('error', (e) => {
     let superiores = [];
     // Erros de gravação (ex.: permissão) chegam aqui, já que as gravações não são mais esperadas
     window.addEventListener('unhandledrejection', (e) => {
-        if (e.reason && e.reason.code) erroDb(e.reason);
-        else console.error('erro assíncrono:', e.reason);
+        // v101: gravação de fundo que falha (código de barras, vínculo,
+        // planograma) não pode abrir card bloqueante no meio da loja sem
+        // dizer o que era — vira aviso curto + diag guardado no aparelho.
+        if (e.reason && e.reason.code) {
+            console.error('gravação de fundo:', e.reason);
+            erroDbDiag(e.reason, 'fundo');
+            if (typeof toast === 'function') toast('Uma gravação em segundo plano não foi salva (' + esc(e.reason.code) + '). Seus dados da tela não foram apagados.');
+        } else console.error('erro assíncrono:', e.reason);
     });
     let solicitacoes = [];       // solicitações de aprovação deste promotor
     let convitesRecebidos = [];   // convites de agências para este promotor
@@ -1244,7 +1255,7 @@ document.addEventListener('error', (e) => {
         try {
             const snap = await getDoc(ref);
             if (!snap.exists()) {
-                setDoc(ref, { codigo: cod, nome: null, setor: null, marcaNome: null, criadoPor: uid, criadoEm: serverTimestamp() });
+                setDoc(ref, { codigo: cod, nome: null, setor: null, marcaNome: null, criadoPor: uid, criadoEm: serverTimestamp() }).catch(e => { erroDbDiag(e, 'codigo'); });
             }
             base = snap.exists() ? snap.data() : null;
         } catch (e) {
@@ -2151,7 +2162,7 @@ document.addEventListener('error', (e) => {
         if (!arq || !planoLoja) return;
         try {
             const dataUrl = await imagemComprimida(arq, 1000, 0.7);
-            addDoc(collection(db, 'users', uid, 'planogramas'), { lojaId: planoLoja, dataUrl, criadoEm: serverTimestamp() });
+            addDoc(collection(db, 'users', uid, 'planogramas'), { lojaId: planoLoja, dataUrl, criadoEm: serverTimestamp() }).catch(e => { erroDbDiag(e, 'planograma'); toast('A foto do planograma não foi salva (' + esc((e && e.code) || 'erro') + ').'); });
             $('#plan-file').value = '';
             planogramaCarregarFotos();
         } catch (e) { erroDb(e); }
@@ -2349,7 +2360,7 @@ document.addEventListener('error', (e) => {
     async function sincronizarVinculo(email, marcasEscolhidas) {
         const id = String(email).trim().toLowerCase();
         const nome = (perfilAcesso && perfilAcesso.nome) || (userInfo && userInfo.displayName) || (userInfo && userInfo.email) || 'Promotor';
-        setDoc(doc(db, 'vinculos', id, 'promotores', uid), { nome, marcas: marcasEscolhidas, atualizadoEm: serverTimestamp() }, { merge: true });
+        setDoc(doc(db, 'vinculos', id, 'promotores', uid), { nome, marcas: marcasEscolhidas, atualizadoEm: serverTimestamp() }, { merge: true }).catch(e => { erroDbDiag(e, 'vinculo'); });
     }
     function relatorioSalvar() {
         const dia = Number($('#rel-dia').value), hora = Number($('#rel-hora').value);
@@ -2823,17 +2834,31 @@ document.addEventListener('error', (e) => {
         }
         erroDb(e);
     }
-    function erroDb(e) {
-        console.error(e);
+    // v101: o card genérico "Não foi possível salvar" (print do Renan no
+    // Prado Estreito, 24/12) escondia o motivo real. Agora o erro mostra o
+    // código do Firebase e fica guardado no aparelho (diag) pra conferência.
+    function erroDbDiag(e, onde) {
+        try { localStorage.setItem('ultimo_erro_db', JSON.stringify({ em: new Date().toISOString(), versao: VERSAO_APP, onde: onde || '', codigo: (e && e.code) || '', mensagem: String((e && e.message) || e || '').slice(0, 300) })); } catch (_) {}
+    }
+    function erroDbTexto(e) {
         const cod = e && e.code ? String(e.code) : '';
-        const msg = cod === 'permission-denied' ? 'Sem permissão para salvar. Saia e entre novamente.'
+        return cod === 'permission-denied' ? 'Sem permissão para salvar. Saia e entre novamente.'
             : cod === 'unauthenticated' ? 'Sua sessão expirou. Entre novamente.'
             : cod === 'resource-exhausted' ? 'Limite de uso atingido por hoje. Tente amanhã.'
             : cod === 'unavailable' || cod === 'deadline-exceeded' ? 'Sem conexão no momento. Os dados ficam no celular e são enviados quando a internet voltar.'
             : cod === 'not-found' ? 'Este item não existe mais. Atualize a tela.'
             : cod === 'already-exists' ? 'Este item já existe.'
+            : cod === 'invalid-argument' ? 'Os dados enviados são grandes ou inválidos para salvar. Se for foto, ela foi reduzida e pode tentar de novo.'
+            : cod === 'failed-precondition' || cod === 'aborted' ? 'O salvamento entrou em conflito com outra alteração. Tente de novo.'
+            : cod === 'cancelled' ? 'O salvamento foi cancelado. Tente de novo.'
             : 'Não foi possível salvar. Tente de novo em instantes.';
-        aviso(msg, { soConfirmar: true });
+    }
+    function erroDb(e) {
+        console.error(e);
+        erroDbDiag(e);
+        const cod = e && e.code ? String(e.code) : '';
+        const detalhe = cod ? `<br><span style="font-family:monospace;font-size:10px;opacity:.65">erro: ${esc(cod)}</span>` : '';
+        aviso(erroDbTexto(e) + detalhe, { soConfirmar: true });
     }
 
     /* ================= conexão / modo offline ================= */
@@ -3845,7 +3870,7 @@ ${(!l.endereco || enderecoEditando === l.id) ? `
                 } catch (_) {}
                 // Firestore com cache persistente: offline fica na fila e envia sozinho
                 setDoc(doc(db, 'users', uid, 'degustacoes', fim.id), { ...fim, criadoEm: serverTimestamp() })
-                    .catch(e => { console.warn('degustacao:', e); erroDb(e); });
+                    .catch(e => { console.warn('degustacao:', e); erroDbDiag(e, 'degustacao'); toast('A degustação ficou salva no aparelho, mas o envio falhou (' + esc((e && e.code) || 'erro') + ').'); });
                 degSalvarAtual(null);
                 degFechar();
                 toast(`Degustação salva: <b>${fim.vendas} vendas</b> · conversão ${fim.conversao}% · estoque restante ${restante}.`);
