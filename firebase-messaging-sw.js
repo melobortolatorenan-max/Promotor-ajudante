@@ -3,14 +3,25 @@
 //  2) funcionamento sem internet (guarda o app e as bibliotecas no aparelho)
 importScripts('https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js');
 importScripts('https://www.gstatic.com/firebasejs/10.14.1/firebase-messaging-compat.js');
-importScripts('firebase-config.js');
+// Config embutida (valores publicos, mesmos de firebase-config.js):
+// importScripts('firebase-config.js') revalidava na rede (max-age=0) a cada
+// partida fria do SW e, em ponto sem sinal dentro da loja, segurava TODAS
+// as respostas do cache: o app demorava muito ou nem abria.
+self.FIREBASE_CONFIG = {
+  apiKey: "AIzaSyA2AdNO_jA2qFWau_26QTuX5zdIfZ4Xndo",
+  authDomain: "promotor-ajudante.firebaseapp.com",
+  projectId: "promotor-ajudante",
+  storageBucket: "promotor-ajudante.firebasestorage.app",
+  messagingSenderId: "1013089986545",
+  appId: "1:1013089986545:web:d10d77cdaba9f90b028650"
+};
 
 try {
   firebase.initializeApp(self.FIREBASE_CONFIG);
   firebase.messaging();   // com o app fechado, o Firebase exibe a notificação e abre o link ao tocar
 } catch (e) { /* aparelho sem suporte a notificações: o app continua funcionando normalmente */ }
 
-const CACHE = 'promotor-ajudante-v54';
+const CACHE = 'promotor-ajudante-v55';
 
 // Arquivos do próprio app (abrem na hora pela cópia guardada; a internet atualiza em segundo plano)
 const LOCAIS = ['./', 'index.html', 'styles.css', 'app.js', 'regras.mjs', 'vigia.js', 'firebase-config.js', 'manifest.json', 'logo.png', 'robo.png', 'robo-login.png', 'logo-modo-claro.png', 'logo-abertura.png', 'icon-192.png', 'icon-512.png'];
@@ -111,9 +122,21 @@ async function cachePrimeiro(req) {
   const guardado = await copiaGuardada(req, { ignoreSearch: true, ignoreVary: true });
   // Sem internet: entrega a cópia na hora, sem disparar fetch que só vai
   // pendurar/concorrer com a abertura (era um por arquivo).
-  if (guardado && !self.navigator.onLine) return guardado;
+  if (guardado) {
+    // Atualiza em segundo plano so o essencial e com limite de tempo: em
+    // sinal fraco, um fetch pendurado por arquivo saturava a conexao e
+    // competia com a abertura/sincronizacao. Imagem/icone nao revalida aqui
+    // (a versao nova do SW guarda tudo de novo no install).
+    const essencial = req.mode === 'navigate' || /\.(html|js|mjs|css)$/.test(new URL(req.url).pathname);
+    const lenta = self.navigator.connection && /2g/.test(self.navigator.connection.effectiveType || '');
+    if (essencial && self.navigator.onLine && !lenta) {
+      const ctl = new AbortController();
+      const t = setTimeout(() => ctl.abort(), 4000);
+      fetch(req, { signal: ctl.signal }).then((r) => { clearTimeout(t); if (r && r.ok) cache.put(req, r.clone()).catch(() => {}); }).catch(() => clearTimeout(t));
+    }
+    return guardado;
+  }
   const rede = fetch(req).then((r) => { if (r && r.ok) cache.put(req, r.clone()).catch(() => {}); return r; }).catch(() => null);
-  if (guardado) return guardado;
   const limite = new Promise((res) => setTimeout(() => res(null), 6000));
   const r = await Promise.race([rede, limite]);
   if (r) return r;
