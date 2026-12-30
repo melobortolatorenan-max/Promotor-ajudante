@@ -17,7 +17,7 @@ document.addEventListener('error', (e) => {
         from "https://www.gstatic.com/firebasejs/10.14.1/firebase-messaging.js";
 
     /* ================= utilidades ================= */
-    const VERSAO_APP = 'v106';
+    const VERSAO_APP = 'v107';
     if (screen.orientation && screen.orientation.lock) screen.orientation.lock('portrait').catch(() => {});
     document.addEventListener('gesturestart', (e) => e.preventDefault());   // iOS: sem zoom de pinca no app
     const elVersao = document.getElementById('versao-login'); if (elVersao) elVersao.textContent = VERSAO_APP;
@@ -2958,6 +2958,11 @@ document.addEventListener('error', (e) => {
     // Service worker: guarda o app no aparelho para abrir e funcionar sem internet
     const HOSTS_CACHE = ['cdn.tailwindcss.com', 'unpkg.com', 'www.gstatic.com', 'fonts.googleapis.com', 'fonts.gstatic.com', 'raw.githubusercontent.com'];
     async function aquecerCache(forcar) {
+        // Em sinal fraco (onLine diz que ha, mas nao passa nada) aquecer o
+        // cache dispara dezenas de fetch e compete com a abertura: pula e
+        // tenta na proxima abertura com conexao decente.
+        const lenta = navigator.connection && /2g/.test(navigator.connection.effectiveType || '');
+        if (lenta) return;
         // aquece de novo a cada versao do app (arquivo novo nao fica fora do aparelho)
         const chave = 'sw_aquecido_' + VERSAO_APP;
         if (!forcar && localStorage.getItem(chave) === '1') return;
@@ -6793,7 +6798,7 @@ ${(!l.endereco || enderecoEditando === l.id) ? `
                 });
             }
         } catch (_) {}
-    }, 2500);
+    }, 1000);
     // O app iniciou: a partir daqui, uma restauração lenta da sessão ou dos dados
     // (típico sem internet) não pode mais acionar a tela de erro do vigia.
     window.__appOk = true;
